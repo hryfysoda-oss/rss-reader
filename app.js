@@ -37,7 +37,7 @@ var API = {
   rss_api_all: function () { return apiGet('all'); },
   rss_api_items: function (key) { return apiGet('items', { key: key }); },
   rss_api_page: function (url) { return apiGet('page', { url: url }); },
-  rss_api_mark: function (ids, read) { return apiPost('mark', { ids: ids, read: read !== false }); },
+  rss_api_mark: function (ids, read, feed, upto) { return apiPost('mark', { ids: ids, read: read !== false, feed: feed, upto: upto }); },
   rss_api_filters: function (rules) { return apiPost('filters', { rules: rules }); },
   rss_api_refresh: function () { return apiPost('refresh'); }
 };
@@ -135,6 +135,11 @@ function back() { history.back(); }
 function setSites(d) {
   if (!d || !d.feeds) return;
   S.sites = d.feeds; S.fetchedAt = d.fetchedAt; S.filters = d.filters || [];
+  pruneUnsent();
+  S.sites.forEach(function (s) {   // 「既読→次」の後、それより新しい記事が無いサイトは、既読が届く前の数を出さない
+    var uf = unsentFeed[s.key];
+    if (uf && (s.latestAll || 0) <= uf.upto) { s.unread = 0; s.unreadAll = 0; }
+  });
   if (d.version) $('appVer').textContent = '画面 ' + RSS_WEB_VERSION + '／サーバー ' + d.version;
 }
 function renderSites() {
@@ -202,25 +207,46 @@ function restoreCache() {
   } catch (e) {}
 }
 
-// まだサーバーに届いていない既読（id → 時刻）。これだけは取り直した中身より手元を優先する
-var unsent = {};
-function markRead(ids) {
-  if (!ids.length) return;
-  var now = Date.now();
-  ids.forEach(function (id) { unsent[id] = now; });
-  call('rss_api_mark', [ids, true], function () { ids.forEach(function (id) { delete unsent[id]; }); });
+// 送った既読（id → {at, done}）と「既読→次」（サイト → {upto, at, done}）。届く前と、届いてから5分は、取り直した中身より
+// 手元を優先する（既読を送る前に読み始めた全件読み・取り直しの応答が、届いた後に来ても既読が戻らないように）。
+var unsent = {}, unsentFeed = {}, MARK_HOLD = 5 * 60 * 1000;
+function markRead(ids, feed, upto) {
+  if (!ids.length && !feed) return;
+  var now = Date.now(), e = { at: now, done: 0 };
+  ids.forEach(function (id) { unsent[id] = e; });
+  if (feed) unsentFeed[feed] = { upto: upto, at: now, done: 0 };
+  var fe = feed ? unsentFeed[feed] : null;
+  call('rss_api_mark', feed ? [ids, true, feed, upto] : [ids, true], function () {
+    var t = Date.now(); e.done = t; if (fe) fe.done = t;
+  });
   saveCache();
+}
+function pruneUnsent() {
+  var now = Date.now(), old = function (e) { return e.done && now - e.done > MARK_HOLD; };
+  Object.keys(unsent).forEach(function (id) { if (old(unsent[id])) delete unsent[id]; });
+  Object.keys(unsentFeed).forEach(function (k) { if (old(unsentFeed[k])) delete unsentFeed[k]; });
+}
+/** 手元で既読にした分を、サーバーから来た記事に重ねる。 */
+function localReads(key, list) {
+  pruneUnsent();
+  var uf = unsentFeed[key];
+  list.forEach(function (f) {
+    if (f.r) return;
+    if (unsent[f.id]) f.r = unsent[f.id].at;
+    else if (uf && (f.a || 0) <= uf.upto) f.r = uf.at;
+  });
+  return list;
 }
 
 /** 取り直した記事を手元に入れる。既読・未読はサーバーに合わせる（まだ送っていない既読だけは手元のまま）。
     開いている一覧（open=true）は並びを変えず、新しい記事があればお知らせ（pending）にする。 */
 function mergeFresh(key, fresh, at, open) {
   var c = S.cache[key];
+  localReads(key, fresh);
   if (!c) { cacheSet(key, fresh); return; }
   var byId = {}, added = 0;
   c.items.forEach(function (it) { byId[it.id] = it; });
   fresh.forEach(function (f) {
-    if (!f.r && unsent[f.id]) f.r = unsent[f.id];
     var o = byId[f.id];
     if (o) o.r = f.r;
     else if (!f.r) added++;
@@ -382,9 +408,11 @@ $('lBanner').onclick = applyPending;
 /** 一覧の未読を全部既読にして、未読のある次のサイトへ（無ければサイト一覧へ）。 */
 function allReadNext() {
   var ids = S.items.filter(function (it) { return !it.r; }).map(function (it) { return it.id; });
-  var now = Date.now();
+  var now = Date.now(), c = S.cache[S.key];
   S.items.forEach(function (it) { if (!it.r) it.r = now; });
-  markRead(ids);
+  // サイト一覧の数に入っていた記事（S.fetchedAt までに取り込んだ分）は、まだ受け取っていなくてもサーバーで既読にする
+  markRead(ids, S.key, S.fetchedAt);
+  if (c && c.pending) localReads(S.key, c.pending);
   var s = site(S.key); if (s) { s.unread = 0; s.unreadAll = 0; }
   var i = S.sites.indexOf(s), next = null;
   for (var j = 1; j <= S.sites.length; j++) {
