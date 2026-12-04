@@ -184,7 +184,15 @@ function route(st) {
   else if (st.v === 'detail' && S.key === st.k) openDetail(st.id);
   else if (st.v === 'settings') openSettings(st.k);
   else { renderSites(); show('sites'); }
-  if (wide() && st.v !== 'sites') keepY('sites', renderSites);   // 3列：左の未読の数・選んでいるサイトを合わせる
+  if (wide() && st.v !== 'sites') { keepY('sites', renderSites); showSel(); }   // PC：左の未読の数・選んでいるサイトを合わせる
+}
+/** PC：選んでいるサイトの行が左の列で隠れていれば見える位置へ（「既読→次」で次のサイトへ移ったとき等）。 */
+function showSel() {
+  var row = document.querySelector('#sBody .site.sel');
+  if (!row || !row.scrollIntoView) return;
+  var p = $('vSites').getBoundingClientRect(), r = row.getBoundingClientRect();
+  var top = p.top + $('vSites').querySelector('header').offsetHeight;
+  if (r.top < top || r.bottom > p.bottom) row.scrollIntoView({ block: 'center' });
 }
 NAV.onChange(function (st) { route(st); });
 function back() { history.back(); }
