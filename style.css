@@ -51,11 +51,14 @@ ul.list { list-style: none; margin: 0; padding: 0; }
 .settings .add { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .settings .add input, .settings .add select { font: inherit; font-size: 15px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--card); color: var(--fg); min-width: 0; }
-.settings .add input { flex: 1 1 160px; }
-.settings .add select { flex: 1 1 160px; }
-.rule { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); }
-.rule .w { font-weight: bold; }
-.rule .s { flex: 1; font-size: 13px; color: var(--sub); }
+.settings .add select { flex: 1 1 100%; }
+.settings textarea { font: inherit; font-size: 15px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--fg); min-width: 0; width: 100%; resize: vertical; }
+.settings .add textarea { flex: 1 1 200px; width: auto; }
+.settings .err { font-size: 13px; color: var(--err); white-space: pre-line; }
+.rule { padding: 10px 2px; border-bottom: 1px solid var(--line); }
+.rule .s { font-size: 13px; color: var(--sub); margin-bottom: 4px; }
+.rule .ops { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .item:hover, .site:hover { background: var(--card); }
 .banner { background: var(--banner); padding: 9px 14px; cursor: pointer; font-size: 14px; }
 .foot { padding: 18px 14px 40px; text-align: center; }

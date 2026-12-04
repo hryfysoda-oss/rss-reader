@@ -146,7 +146,7 @@ function showCur() {
 // ---------- サイト一覧 ----------
 function setSites(d) {
   if (!d || !d.feeds) return;
-  S.sites = d.feeds; S.fetchedAt = d.fetchedAt; S.filters = d.filters || [];
+  S.sites = d.feeds; S.fetchedAt = d.fetchedAt; S.filters = d.filters || []; S.filterErrors = d.filterErrors || [];
   pruneUnsent();
   S.sites.forEach(function (s) {   // 「既読→次」の後、それより新しい記事が無いサイトは、既読が届く前の数を出さない
     var uf = unsentFeed[s.key];
@@ -498,23 +498,56 @@ function openSettings(preset) {
   renderRules();
   show('settings');
 }
+/** キーワードの欄を分ける（、 , ， 改行）。サーバーの rss_splitWords_ と同じ。 */
+function splitWords(text) {
+  var seen = {}, out = [];
+  String(text || '').split(/[,，、\r\n]+/).forEach(function (w) {
+    w = w.trim();
+    if (!w || w.length > 50 || seen[norm(w)]) return;
+    seen[norm(w)] = true; out.push(w);
+  });
+  return out;
+}
+/** 範囲ごとに1つの欄（キーワードを「、」でつないだもの）。直して「保存」、範囲ごと「削除」。 */
 function renderRules() {
   var ul = $('fList');
   ul.textContent = '';
+  $('fErr').textContent = (S.filterErrors || []).length ? 'シートで読めなかった行：\n' + S.filterErrors.join('\n') : '';
+  $('fErr').classList.toggle('hidden', !(S.filterErrors || []).length);
   if (!S.filters.length) { ul.appendChild(el('li', 'empty', 'キーワードはまだありません')); return; }
-  // 範囲ごと（全サイト → フォルダ → サイト）に、入れた順
-  var rank = function (s) { return s === '*' ? 0 : s.indexOf('f:') === 0 ? 1 : 2; };
-  S.filters.map(function (r, i) { return { r: r, i: i }; })
-    .sort(function (a, b) { return rank(a.r.s) - rank(b.r.s) || (a.r.s < b.r.s ? -1 : a.r.s > b.r.s ? 1 : 0) || a.i - b.i; })
-    .forEach(function (x) {
-      var li = el('li', 'rule');
-      li.appendChild(el('span', 'w', x.r.w));
-      li.appendChild(el('span', 's', scopeLabel(x.r.s)));
-      var del = el('button', '', '削除');
-      del.onclick = function () { saveFilters(S.filters.filter(function (r) { return r !== x.r; }), '「' + x.r.w + '」を削除しました'); };
-      li.appendChild(del);
-      ul.appendChild(li);
-    });
+  var by = {}, scopes = [];
+  S.filters.forEach(function (r) { if (!by[r.s]) { by[r.s] = []; scopes.push(r.s); } by[r.s].push(r.w); });
+  scopes.forEach(function (sc) {
+    var li = el('li', 'rule');
+    li.setAttribute('data-scope', sc);
+    li.appendChild(el('div', 's', scopeLabel(sc) + '（' + by[sc].length + '）'));
+    var ta = el('textarea', 'w');
+    ta.rows = Math.min(6, Math.max(2, Math.ceil(by[sc].join('、').length / 24)));
+    ta.value = by[sc].join('、');
+    li.appendChild(ta);
+    var ops = el('div', 'ops'), save = el('button', 'primary', '保存'), del = el('button', '', '範囲ごと削除');
+    save.onclick = function () {
+      var words = splitWords(ta.value);
+      saveFilters(replaceScope(sc, words), scopeLabel(sc) + '：' + words.length + '件にしました');
+    };
+    del.onclick = function () {
+      if (!confirm(scopeLabel(sc) + ' のキーワード ' + by[sc].length + '件を削除しますか？')) return;
+      saveFilters(replaceScope(sc, []), scopeLabel(sc) + ' を削除しました');
+    };
+    ops.appendChild(del); ops.appendChild(save);
+    li.appendChild(ops);
+    ul.appendChild(li);
+  });
+}
+/** その範囲のキーワードを words に入れ替えたルール（ほかの範囲の並びはそのまま）。 */
+function replaceScope(sc, words) {
+  var out = [], done = false;
+  S.filters.forEach(function (r) {
+    if (r.s !== sc) { out.push(r); return; }
+    if (!done) { words.forEach(function (w) { out.push({ w: w, s: sc }); }); done = true; }
+  });
+  if (!done) words.forEach(function (w) { out.push({ w: w, s: sc }); });
+  return out;
 }
 function saveFilters(rules, msg) {
   $('fAdd').disabled = true;
@@ -524,13 +557,15 @@ function saveFilters(rules, msg) {
   }, function () { $('fAdd').disabled = false; });
 }
 $('fAdd').onclick = function () {
-  var w = $('fWord').value.trim(), s = $('fScope').value;
-  if (!w) { $('fWord').focus(); return; }
-  if (S.filters.some(function (r) { return norm(r.w) === norm(w) && r.s === s; })) { toast('同じものがあります'); return; }
+  var s = $('fScope').value, words = splitWords($('fWord').value);
+  if (!words.length) { $('fWord').focus(); return; }
+  var add = words.filter(function (w) { return !S.filters.some(function (r) { return r.s === s && norm(r.w) === norm(w); }); });
+  if (!add.length) { toast('どれももう入っています'); return; }
   $('fWord').value = '';
-  saveFilters(S.filters.concat([{ w: w, s: s }]), '「' + w + '」（' + scopeLabel(s) + '）を追加しました');
+  var have = S.filters.filter(function (r) { return r.s === s; }).map(function (r) { return r.w; });
+  saveFilters(replaceScope(s, have.concat(add)), scopeLabel(s) + ' に ' + add.length + '件追加しました' + (add.length < words.length ? '（' + (words.length - add.length) + '件は入っていた）' : ''));
 };
-$('fWord').onkeydown = function (e) { if (e.key === 'Enter') $('fAdd').click(); };
+$('fWord').onkeydown = function (e) { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('fAdd').click(); };   // Ctrl+Enter で追加
 $('bSettings').onclick = function () { go({ v: 'settings' }); };
 $('bSetBack').onclick = back;
 
