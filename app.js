@@ -35,6 +35,7 @@ function apiPost(type, body) {
 var API = {
   rss_api_sites: function () { return apiGet('sites'); },
   rss_api_all: function () { return apiGet('all'); },
+  rss_api_changes: function (since) { return apiGet('changes', { since: since }); },
   rss_api_items: function (key) { return apiGet('items', { key: key }); },
   rss_api_page: function (url) { return apiGet('page', { url: url }); },
   rss_api_mark: function (ids, read, feed, upto) { return apiPost('mark', { ids: ids, read: read !== false, feed: feed, upto: upto }); },
@@ -267,7 +268,7 @@ function saveCache() {
       }) };
     });
     var sites = { feeds: S.sites, fetchedAt: S.fetchedAt, filters: S.filters };
-    try { localStorage.setItem(STORE_KEY, JSON.stringify({ savedAt: Date.now(), sites: sites, cache: full })); return; } catch (e) {}
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ savedAt: Date.now(), sites: sites, cache: full, syncAt: S.syncAt, fullAt: S.fullAt })); return; } catch (e) {}
     try { localStorage.setItem(STORE_KEY, JSON.stringify({ savedAt: Date.now(), sites: sites, cache: slim })); return; } catch (e) {}
     try { localStorage.removeItem(STORE_KEY); } catch (e) {}
   }, 500);
@@ -277,6 +278,7 @@ function restoreCache() {
     var d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
     if (!d || !d.cache) return;
     if (d.sites) setSites(d.sites);
+    S.syncAt = d.syncAt || 0; S.fullAt = d.fullAt || 0;   // 要約を削った保存（slim）には無い → 起動時に全件
     S.sites.forEach(function (s) {
       var c = d.cache[s.key];
       if (c && c.items) S.cache[s.key] = { items: c.items, loadedAt: c.loadedAt || 0, pending: null };
@@ -352,6 +354,7 @@ function loadAll() {
   S.loadingAll = true;
   call('rss_api_all', [], function (d) {
     S.loadingAll = false;
+    S.syncAt = d.now || 0; S.fullAt = Date.now();
     var items = d.items || {};
     delete d.items;
     setSites(d);
@@ -659,24 +662,63 @@ $('fWord').onkeydown = function (e) { if (e.key === 'Enter' && (e.ctrlKey || e.m
 $('bSettings').onclick = function () { go({ v: 'settings' }); };
 $('bSetBack').onclick = back;
 
-// ---------- 開いている間の更新（数分ごと・画面に戻ったとき。未読の数だけ取り直す） ----------
-/** 未読の数を取り直し、記事が古くなったサイトは裏で先読みする（一覧を開いたときに待たせない）。
- *  2サイトまでは1つずつ、それより多ければ全件を1回で（取得は10分ごとに全サイトまとめてなので、新しい記事があればたいてい全件）。 */
+// ---------- 開いている間の更新（見ている間は3分ごと・隠れている間も10分ごと・画面に戻ったとき） ----------
+// 差分（changes）で取る：前回からの新しい記事と既読の変化だけ（数KB）。全件（all）は2MB以上で1分以上かかるので、
+// 起動したとき（前回の全件から6時間たっていれば）と、差分で合わなかったサイトが多いときだけ。
+var SYNC_MARGIN = 15 * 60 * 1000, FULL_EVERY = 6 * 60 * 60 * 1000;
+var quietPoll = function () { S.polling = false; }; quietPoll.quiet = true;
 function poll() {
   S.lastPoll = Date.now();
-  call('rss_api_sites', [], function (d) {
+  if (S.loadingAll || (S.polling && Date.now() - S.polling < 3 * 60 * 1000)) return;   // 返ってこない呼び出しで止まったままにしない
+  if (!S.syncAt || Date.now() - (S.fullAt || 0) > FULL_EVERY) { loadAll(); return; }
+  S.polling = Date.now();
+  call('rss_api_changes', [S.syncAt - SYNC_MARGIN], function (d) {
+    S.polling = false;
+    if (S.loadingAll) return;   // 待っている間に全件を読み始めた
+    var items = d.items || {};
+    delete d.items;
     setSites(d);
-    var cur = site(S.key), open = S.view !== 'sites' && cur;
-    if (!S.loadingAll) {
-      var old = S.sites.filter(function (s) { var c = S.cache[s.key]; return c && stale(s, c); });
-      if (old.length > 2) loadAll();
-      else old.forEach(function (s) { revalidate(s.key, true); });
-    }
-    if (open) syncCounts(cur);  // 既読の送信が届く前の数を出さない
+    if (d.now) S.syncAt = d.now;
+    S.sites.forEach(function (s) { mergeDelta(s.key, items[s.key] || [], listOpen(s.key)); });
+    // 差分で合わないサイト（別の端末で未読に戻した等）は取り直す。多ければ全件
+    var old = S.sites.filter(function (s) { var c = S.cache[s.key]; return c && !c.pending && stale(s, c); });
+    if (old.length > 3) loadAll();
+    else old.forEach(function (s) { revalidate(s.key, true); });
+    var cur = site(S.key);
+    if (S.view !== 'sites' && cur) syncCounts(cur);  // 既読の送信が届く前の数を出さない
     if (S.view === 'sites' || wide()) keepY('sites', renderSites);
-  }, QUIET);
+    if (S.view !== 'sites' && S.key && !autoApply(S.key)) rerenderOpen(S.key);
+  }, quietPoll);
 }
-setInterval(function () { if (document.visibilityState === 'visible') poll(); }, 3 * 60 * 1000);
+/** 差分を手元の記事に入れる。既読はそのまま反映。新しい記事は、閉じているサイトはすぐ並びに入れ、開いている一覧は
+ *  お知らせ（pending）にする（未読が無ければ黙って入れる）。重なって来た記事は id で1つに。 */
+function mergeDelta(key, delta, open) {
+  var c = S.cache[key];
+  if (!c) return;   // まだ読んでいないサイトは、開いたときに取る
+  localReads(key, delta);
+  var base = c.pending || c.items, byId = {}, inItems = {}, add = [];
+  base.forEach(function (it) { byId[it.id] = it; });
+  c.items.forEach(function (it) { inItems[it.id] = it; });
+  delta.forEach(function (f) {
+    if (inItems[f.id]) inItems[f.id].r = f.r;
+    if (byId[f.id]) byId[f.id].r = f.r;
+    else add.push(f);
+  });
+  if (add.length) {
+    var sortNew = function (list) { return list.sort(function (a, b) { return ((b.a || 0) - (a.a || 0)) || ((b.d || 0) - (a.d || 0)); }); };
+    var unreadAdded = add.some(function (f) { return !f.r; });
+    if (open && unreadAdded) c.pending = sortNew(add.concat(base));
+    else c.items = sortNew(add.concat(c.items));
+  }
+  c.loadedAt = Math.max(c.loadedAt, newest(site(key)));
+  saveCache();
+}
+// 見ている間は3分ごと。隠れている間（別のタブ・最小化）も10分ごとに取っておき、戻ったときに待たせない
+// （Web アプリとしての呼び出しなので Apps Script のトリガーの1日90分には入らない。PC がスリープ中は動かない）
+setInterval(function () {
+  var hidden = document.visibilityState !== 'visible';
+  if (!hidden || Date.now() - S.lastPoll >= 10 * 60 * 1000 - 5000) poll();
+}, 3 * 60 * 1000);
 document.addEventListener('visibilitychange', function () {
   if (document.visibilityState === 'visible' && Date.now() - S.lastPoll > 60 * 1000) poll();
 });
@@ -708,7 +750,7 @@ function start() {
   if (!token()) { askToken(); return; }
   go({ v: 'sites' }, true);
   if (!S.sites.length) $('sBody').appendChild(el('p', 'empty', '読み込み中…'));
-  loadAll();
+  poll();   // 保存した記事が新しければ差分だけ、古ければ（6時間）全件
 }
 
 // 案内のリンク（…/#token=xxx）から開いたら token を覚えて、アドレスから消す
