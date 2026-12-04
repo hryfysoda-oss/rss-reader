@@ -237,15 +237,18 @@ function rerenderOpen(key) {
   showBanner(!!S.cache[key].pending);
 }
 
+var quietAll = function () { S.loadingAll = false; }; quietAll.quiet = true;
 function loadAll() {
+  S.loadingAll = true;
   call('rss_api_all', [], function (d) {
+    S.loadingAll = false;
     var items = d.items || {};
     delete d.items;
     setSites(d);
     S.sites.forEach(function (s) { mergeFresh(s.key, items[s.key] || [], newest(s), listOpen(s.key)); });
     if (S.view === 'sites') { var y = window.scrollY; renderSites(); window.scrollTo(0, y); }
     else if (S.key && !autoApply(S.key)) rerenderOpen(S.key);
-  }, QUIET);
+  }, quietAll);
 }
 function stale(s, c) {
   return newest(s) > c.loadedAt || (s.unreadAll || 0) !== c.items.filter(function (it) { return !it.r; }).length;
@@ -270,7 +273,7 @@ function openList(key) {
     show('list');
     renderList();
     window.scrollTo(0, 0);
-    if (s && stale(s, c)) revalidate(key, true);
+    if (s && stale(s, c) && !S.loadingAll) revalidate(key, true);   // 先読みの途中なら、それが入れる
     return;
   }
   S.items = [];
@@ -491,16 +494,19 @@ $('bSettings').onclick = function () { go({ v: 'settings' }); };
 $('bSetBack').onclick = back;
 
 // ---------- 開いている間の更新（数分ごと・画面に戻ったとき。未読の数だけ取り直す） ----------
+/** 未読の数を取り直し、記事が古くなったサイトは裏で先読みする（一覧を開いたときに待たせない）。
+ *  2サイトまでは1つずつ、それより多ければ全件を1回で（取得は30分ごとに全サイトまとめてなので、たいてい全件）。 */
 function poll() {
   S.lastPoll = Date.now();
   call('rss_api_sites', [], function (d) {
     setSites(d);
-    var cur = site(S.key);
-    if (S.view !== 'sites' && cur) {
-      var c = S.cache[S.key];
-      if (c && stale(cur, c)) revalidate(S.key);
-      syncCounts(cur);  // 既読の送信が届く前の数を出さない
+    var cur = site(S.key), open = S.view !== 'sites' && cur;
+    if (!S.loadingAll) {
+      var old = S.sites.filter(function (s) { var c = S.cache[s.key]; return c && stale(s, c); });
+      if (old.length > 2) loadAll();
+      else old.forEach(function (s) { revalidate(s.key, true); });
     }
+    if (open) syncCounts(cur);  // 既読の送信が届く前の数を出さない
     if (S.view === 'sites') { var y = window.scrollY; renderSites(); window.scrollTo(0, y); }
   }, QUIET);
 }
