@@ -123,13 +123,25 @@ function go(state, replace) {
 function route(st) {
   st = st || { v: 'sites' };
   // サイト一覧から入るときは開き直す（キャッシュから出し、要れば裏で取り直す）。記事・設定から戻るときは位置を保つ
-  if (st.v === 'list') { if (S.key !== st.k || S.view === 'sites') openList(st.k); else { renderList(); show('list'); } }
+  if (st.v === 'list') {
+    if (S.key !== st.k || S.view === 'sites') openList(st.k);
+    else { var from = S.view; renderList(); show('list'); if (from === 'detail') showCur(); }
+  }
   else if (st.v === 'detail' && S.key === st.k) openDetail(st.id);
   else if (st.v === 'settings') openSettings(st.k);
   else { renderSites(); show('sites'); }
 }
 NAV.onChange(function (st) { route(st); });
 function back() { history.back(); }
+/** 記事から一覧に戻ったとき、最後に読んだ記事の行が見えるようにし、印を付ける（「次の記事」で進んだ先から戻っても読み終わった位置に）。 */
+function showCur() {
+  if (!S.cur) return;
+  var row = document.querySelector('#lBody .item[data-id="' + S.cur.id + '"]');
+  if (!row) return;
+  row.classList.add('cur');
+  var r = row.getBoundingClientRect(), h = window.innerHeight || document.documentElement.clientHeight;
+  if (row.scrollIntoView && (r.top < 60 || r.bottom > h)) row.scrollIntoView({ block: 'center' });
+}
 
 // ---------- サイト一覧 ----------
 function setSites(d) {
@@ -378,6 +390,7 @@ function renderList() {
     if (m) t.appendChild(el('span', 'mw', '非表示：' + m.w));
     li.appendChild(t);
     if (it.s) li.appendChild(el('div', 'm', it.s));
+    li.setAttribute('data-id', it.id);
     li.onclick = function () { go({ v: 'detail', k: S.key, id: it.id }); };
     box.appendChild(li);
   });
@@ -458,7 +471,7 @@ function putBody(it, html, err) {
   if (html) { $('dBody').innerHTML = html; $('dNote').textContent = ''; }
   else $('dNote').textContent = '本文を取り出せませんでした（RSS の要約）' + (err ? '：' + err : '');
 }
-$('bDetailBack').onclick = back;
+$('bDetailBack').onclick = $('dList').onclick = back;
 $('dNext').onclick = function () {
   var list = visibleItems(), i = list.indexOf(S.cur);
   var next = list[i + 1];

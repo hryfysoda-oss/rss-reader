@@ -76,7 +76,9 @@ article.detail { padding: 14px 16px 30px; }
 .detail .body figcaption { font-size: 13px; color: var(--sub); text-align: center; }
 .detail .note { color: var(--sub); font-size: 13px; margin: 14px 0; }
 .detail .acts { display: flex; gap: 10px; margin-top: 22px; }
-.detail .acts > * { flex: 1; text-align: center; padding: 11px; }
+.detail .acts { gap: 8px; }
+.detail .acts > * { flex: 1; text-align: center; padding: 11px 4px; white-space: nowrap; }
+.item.cur { background: var(--banner); box-shadow: inset 4px 0 0 var(--accent); }   /* 最後に読んだ記事（記事から戻ったとき） */
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #333; color: #fff; padding: 9px 16px; border-radius: 8px;
   font-size: 14px; z-index: 20; max-width: 90%; }
 .hidden { display: none !important; }
