@@ -86,23 +86,32 @@ article.detail { padding: 14px 16px 30px; }
   font-size: 14px; z-index: 20; max-width: 90%; }
 .hidden { display: none !important; }
 
-/* ---- PC（幅 1000px 以上）：左 サイト／中 記事一覧／右 記事 の3列。それぞれの列が別にスクロールする。app.js が body に wide を付ける ---- */
+/* ---- PC（幅 1000px 以上。app.js が body に wide を付ける）：左 サイト／右 記事一覧 の2列。記事・設定は右から重なるパネル（body.panel）。
+   列の幅：サイトの列（--wS）とパネル（--wD）は境目（.rz）のドラッグで変え、端末に覚える。ダブルクリックで元の幅。 ---- */
 .ph { display: none; }
-body.wide .wrap { max-width: none; display: grid; grid-template-columns: minmax(240px, 300px) minmax(340px, 440px) minmax(0, 1fr); height: 100vh; }
-body.wide #vSites, body.wide #vList, body.wide #vDetail, body.wide #vSettings { height: 100vh; overflow-y: auto; min-width: 0; }
-body.wide #vSites, body.wide #vList { border-right: 1px solid var(--line); }
-body.wide #vSites { background: var(--card); }
+.rz { display: none; }
+body.wide .wrap { max-width: none; display: grid; grid-template-columns: var(--wS, 280px) minmax(0, 1fr); height: 100vh; }
+body.wide #vSites, body.wide #vList { grid-row: 1; height: 100vh; overflow-y: auto; min-width: 0; }
+body.wide #vSites { grid-column: 1; border-right: 1px solid var(--line); background: var(--card); }
+body.wide #vList { grid-column: 2; }
 body.wide #vSites header.bar { background: var(--card); }
 body.wide #vSites .bar h1 { font-size: 16px; }
 body.wide .site { padding: 7px 12px 7px 20px; font-size: 15px; border-bottom: none; }
 body.wide .folder { padding: 14px 12px 4px; }
 body.wide .site:hover { background: var(--bg); }
 body.wide .site.sel { background: var(--bg); box-shadow: inset 3px 0 0 var(--accent); font-weight: bold; }
-body.wide .item { padding: 9px 12px; }
-body.wide #bListBack, body.wide #bDetailBack, body.wide #dList { display: none; }
+body.wide .item { padding: 9px 16px; }
+body.wide #bListBack, body.wide #dList { display: none; }
 body.wide .none > .ph { display: block; padding-top: 30vh; }
 body.wide .none > :not(.ph) { display: none !important; }
+body.wide #vDetail, body.wide #vSettings { position: fixed; top: 0; right: 0; width: var(--wD, 50vw); max-width: calc(100vw - var(--wS, 280px) - 160px);
+  height: 100vh; overflow-y: auto; z-index: 8; background: var(--bg); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0,0,0,.18); }
 body.wide article.detail { max-width: 760px; padding: 18px 28px 40px; }
-body.wide #vSites { grid-column: 1; grid-row: 1; }
-body.wide #vList { grid-column: 2; grid-row: 1; }
-body.wide #vDetail, body.wide #vSettings { grid-column: 3; grid-row: 1; }
+body.wide .rz { display: block; position: fixed; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 9; }
+body.wide .rz:hover, body.dragging .rz { background: var(--accent); opacity: .35; }
+body.wide #rzSites { left: calc(var(--wS, 280px) - 4px); }
+body.wide #rzDetail { right: calc(min(var(--wD, 50vw), 100vw - var(--wS, 280px) - 160px) - 4px); }
+body.wide:not(.panel) #rzDetail { display: none; }
+body.dragging { cursor: col-resize; user-select: none; }
+/* パネルを開いている間も、一覧の上の操作（既読→次・検索・切り替え）と下のボタンはパネルに隠れないよう左に寄せる */
+body.wide.panel #vList header.bar, body.wide.panel #vList .foot, body.wide.panel #vList .banner { padding-right: min(var(--wD, 50vw), 100vw - var(--wS, 280px) - 160px); }

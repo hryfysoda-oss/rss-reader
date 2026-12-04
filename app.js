@@ -115,14 +115,46 @@ function show(view) {
   S.view = view;
   $('vSites').classList.toggle('hidden', !w && view !== 'sites');
   $('vList').classList.toggle('hidden', !w && view !== 'list');
-  $('vDetail').classList.toggle('hidden', w ? view === 'settings' : view !== 'detail');
+  $('vDetail').classList.toggle('hidden', view !== 'detail');
   $('vSettings').classList.toggle('hidden', view !== 'settings');
   $('vToken').classList.toggle('hidden', view !== 'token');
   $('vList').classList.toggle('none', w && (view === 'sites' || !S.key));
-  $('vDetail').classList.toggle('none', w && view !== 'detail');
+  document.body.classList.toggle('panel', w && (view === 'detail' || view === 'settings'));   // 記事・設定は右から重なるパネル
+  $('bDetailBack').textContent = $('bSetBack').textContent = w ? '×' : '‹';
   if (w) { if (view === 'detail' || view === 'settings') $(PANE[view]).scrollTop = 0; }
   else window.scrollTo(0, view === 'detail' || view === 'settings' ? 0 : (S.scroll[view] || 0));
 }
+/** PC：列の幅。サイトの列（--wS）と記事のパネル（--wD）を境目のドラッグで変え、端末に覚える。ダブルクリックで元の幅。 */
+(function () {
+  var KEYS = { '--wS': 'rssWidthSites', '--wD': 'rssWidthPanel' };
+  function set(name, px) { document.body.style.setProperty(name, Math.round(px) + 'px'); }
+  function saved(name) { try { return Number(localStorage.getItem(KEYS[name])) || 0; } catch (e) { return 0; } }
+  ['--wS', '--wD'].forEach(function (n) { if (saved(n)) set(n, saved(n)); });
+  function sitesW() { return $('vSites').getBoundingClientRect().width || 280; }
+  function drag(id, name, width) {
+    var h = $(id);
+    h.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      if (h.setPointerCapture) h.setPointerCapture(e.pointerId);
+      document.body.classList.add('dragging');
+      var last = 0;
+      var mv = function (ev) { last = width(ev.clientX); set(name, last); };
+      var up = function () {
+        h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up);
+        document.body.classList.remove('dragging');
+        if (last) try { localStorage.setItem(KEYS[name], String(Math.round(last))); } catch (x) {}
+      };
+      h.addEventListener('pointermove', mv); h.addEventListener('pointerup', up);
+    });
+    h.ondblclick = function () {
+      document.body.style.removeProperty(name);
+      try { localStorage.removeItem(KEYS[name]); } catch (x) {}
+    };
+  }
+  var clamp = function (v, lo, hi) { return Math.max(lo, Math.min(hi, v)); };
+  drag('rzSites', '--wS', function (x) { return clamp(x, 160, 520); });
+  drag('rzDetail', '--wD', function (x) { var W = window.innerWidth; return clamp(W - x, 320, W - sitesW() - 160); });
+})();
 /** 窓の幅が 1000px をまたいだら、今の画面のまま1列⇔3列を切り替える。 */
 if (MQ.addEventListener) MQ.addEventListener('change', relayout); else if (MQ.addListener) MQ.addListener(relayout);
 function relayout() {
@@ -423,7 +455,11 @@ function renderList() {
     li.appendChild(t);
     if (it.s) li.appendChild(el('div', 'm', it.s));
     li.setAttribute('data-id', it.id);
-    li.onclick = function () { go({ v: 'detail', k: S.key, id: it.id }, S.view === 'detail'); };   // 3列で記事から別の記事へは積まない（Esc で一覧へ）
+    // PC：パネルで開いている記事の行をもう一度押すと閉じる。記事から別の記事へは履歴を積まない（Esc で一覧へ）
+    li.onclick = function () {
+      if (wide() && S.view === 'detail' && S.cur === it) back();
+      else go({ v: 'detail', k: S.key, id: it.id }, S.view === 'detail');
+    };
     box.appendChild(li);
   });
   $('lFoot').classList.toggle('hidden', !anyUnread);
