@@ -99,15 +99,37 @@ function unreadCount() {
 }
 
 // ---------- 画面の切り替え（戻るボタン・Android の戻るに合わせる） ----------
+// PC（幅 1000px 以上）は3列（body.wide）：左 サイト・中 記事一覧・右 記事（設定は右に出す）。どの view でも3列とも出しておき、
+// S.view は「いま操作している列」。スクロールは列ごと（window ではなく列の scrollTop）。スマホ・狭い窓は1列で今までどおり。
+var MQ = window.matchMedia ? window.matchMedia('(min-width: 1000px)') : { matches: false };
+function wide() { return document.body.classList.contains('wide'); }
+var PANE = { sites: 'vSites', list: 'vList', detail: 'vDetail', settings: 'vSettings' };
+function paneY(v) { return wide() ? $(PANE[v]).scrollTop : window.scrollY; }
+function setPaneY(v, y) { if (wide()) $(PANE[v]).scrollTop = y; else window.scrollTo(0, y); }
+/** 列の位置を保ったまま描き直す。 */
+function keepY(v, f) { var y = paneY(v); f(); setPaneY(v, y); }
 function show(view) {
-  if (S.view === 'sites' || S.view === 'list') S.scroll[S.view] = window.scrollY;
+  var w = MQ.matches && view !== 'token';
+  if (!wide() && (S.view === 'sites' || S.view === 'list')) S.scroll[S.view] = window.scrollY;
+  document.body.classList.toggle('wide', w);
   S.view = view;
-  $('vSites').classList.toggle('hidden', view !== 'sites');
-  $('vList').classList.toggle('hidden', view !== 'list');
-  $('vDetail').classList.toggle('hidden', view !== 'detail');
+  $('vSites').classList.toggle('hidden', !w && view !== 'sites');
+  $('vList').classList.toggle('hidden', !w && view !== 'list');
+  $('vDetail').classList.toggle('hidden', w ? view === 'settings' : view !== 'detail');
   $('vSettings').classList.toggle('hidden', view !== 'settings');
   $('vToken').classList.toggle('hidden', view !== 'token');
-  window.scrollTo(0, view === 'detail' || view === 'settings' ? 0 : (S.scroll[view] || 0));
+  $('vList').classList.toggle('none', w && (view === 'sites' || !S.key));
+  $('vDetail').classList.toggle('none', w && view !== 'detail');
+  if (w) { if (view === 'detail' || view === 'settings') $(PANE[view]).scrollTop = 0; }
+  else window.scrollTo(0, view === 'detail' || view === 'settings' ? 0 : (S.scroll[view] || 0));
+}
+/** 窓の幅が 1000px をまたいだら、今の画面のまま1列⇔3列を切り替える。 */
+if (MQ.addEventListener) MQ.addEventListener('change', relayout); else if (MQ.addListener) MQ.addListener(relayout);
+function relayout() {
+  if (S.view === 'token') return;
+  show(S.view);
+  renderSites();
+  if (S.key && S.view !== 'sites') { renderList(); if (S.view === 'detail' || wide()) showCur(); }
 }
 // 戻る（ブラウザ・Android の戻る）は history で。試験では RSS_NAV で差し替える
 var NAV = window.RSS_NAV || {
@@ -130,6 +152,7 @@ function route(st) {
   else if (st.v === 'detail' && S.key === st.k) openDetail(st.id);
   else if (st.v === 'settings') openSettings(st.k);
   else { renderSites(); show('sites'); }
+  if (wide() && st.v !== 'sites') keepY('sites', renderSites);   // 3列：左の未読の数・選んでいるサイトを合わせる
 }
 NAV.onChange(function (st) { route(st); });
 function back() { history.back(); }
@@ -140,7 +163,9 @@ function showCur() {
   if (!row) return;
   row.classList.add('cur');
   var r = row.getBoundingClientRect(), h = window.innerHeight || document.documentElement.clientHeight;
-  if (row.scrollIntoView && (r.top < 60 || r.bottom > h)) row.scrollIntoView({ block: 'center' });
+  var top = 60, bottom = h;
+  if (wide()) { var p = $('vList').getBoundingClientRect(); top = p.top + $('vList').querySelector('header').offsetHeight; bottom = p.bottom; }
+  if (row.scrollIntoView && (r.top < top || r.bottom > bottom)) row.scrollIntoView({ block: 'center' });
 }
 
 // ---------- サイト一覧 ----------
@@ -161,12 +186,12 @@ function renderSites() {
   S.sites.forEach(function (s) {
     total += cnt(s);
     if (s.folder !== folder) { folder = s.folder; if (folder) ul.appendChild(el('li', 'folder', folder)); }
-    var li = el('li', 'site' + (cnt(s) ? '' : ' zero'));
+    var li = el('li', 'site' + (cnt(s) ? '' : ' zero') + (s.key === S.key && S.view !== 'sites' ? ' sel' : ''));
     var name = el('span', 'name', s.title);
     if (s.err) { name.appendChild(document.createElement('br')); name.appendChild(el('span', 'err', '⚠ ' + s.err)); }
     li.appendChild(name);
     li.appendChild(el('span', 'count', String(cnt(s))));
-    li.onclick = function () { go({ v: 'list', k: s.key }); };
+    li.onclick = function () { go({ v: 'list', k: s.key }, wide() && S.view !== 'sites'); };   // 3列で別のサイトへ移るときは履歴を積まない（Esc でサイト一覧へ）
     ul.appendChild(li);
   });
   box.appendChild(ul);
@@ -269,10 +294,17 @@ function mergeFresh(key, fresh, at, open) {
   saveCache();
 }
 function listOpen(key) { return S.key === key && S.view !== 'sites'; }
+/** 記事一覧が画面に出ているか（3列では記事・設定を見ている間も出ている）。 */
+function listShown() { return S.view === 'list' || (wide() && S.key && S.view !== 'sites' && S.view !== 'token'); }
 function rerenderOpen(key) {
   if (!listOpen(key)) return;
-  if (S.view === 'list') { var y = window.scrollY; renderList(); window.scrollTo(0, y); }
+  if (listShown()) keepY('list', function () { renderList(); if (S.view === 'detail') markCur(); });
   showBanner(!!S.cache[key].pending);
+}
+/** 一覧で読んでいる記事に印だけ付ける（スクロールはしない）。 */
+function markCur() {
+  var row = S.cur && document.querySelector('#lBody .item[data-id="' + S.cur.id + '"]');
+  if (row) row.classList.add('cur');
 }
 
 var quietAll = function () { S.loadingAll = false; }; quietAll.quiet = true;
@@ -284,8 +316,8 @@ function loadAll() {
     delete d.items;
     setSites(d);
     S.sites.forEach(function (s) { mergeFresh(s.key, items[s.key] || [], newest(s), listOpen(s.key)); });
-    if (S.view === 'sites') { var y = window.scrollY; renderSites(); window.scrollTo(0, y); }
-    else if (S.key && !autoApply(S.key)) rerenderOpen(S.key);
+    if (S.view === 'sites' || wide()) keepY('sites', renderSites);
+    if (S.view !== 'sites' && S.key && !autoApply(S.key)) rerenderOpen(S.key);
   }, quietAll);
 }
 function stale(s, c) {
@@ -310,7 +342,7 @@ function openList(key) {
     useItems(c);
     show('list');
     renderList();
-    window.scrollTo(0, 0);
+    setPaneY('list', 0);
     if (s && stale(s, c) && !S.loadingAll) revalidate(key, true);   // 先読みの途中なら、それが入れる
     return;
   }
@@ -323,13 +355,13 @@ function openList(key) {
     if (S.key !== key) return;
     useItems(S.cache[key]);
     renderList();
-    window.scrollTo(0, 0);
+    setPaneY('list', 0);
   });
 }
 /** 一覧の一番上にいる（まだスクロールしていない）ときは、新しい記事をお知らせを出さずにそのまま入れる。 */
 function autoApply(key) {
   var c = S.cache[key];
-  if (!c || !c.pending || S.view !== 'list' || S.key !== key || window.scrollY > 80) return false;
+  if (!c || !c.pending || S.view !== 'list' || S.key !== key || paneY('list') > 80) return false;
   applyPending();
   return true;
 }
@@ -355,7 +387,7 @@ function applyPending() {
   showBanner(false);
   useItems(c);
   renderList();
-  window.scrollTo(0, 0);
+  setPaneY('list', 0);
 }
 /** 表示の切り替え（未読・既読・すべて）と検索に合う記事。非表示のものは数えて返す。 */
 function listItems() {
@@ -391,7 +423,7 @@ function renderList() {
     li.appendChild(t);
     if (it.s) li.appendChild(el('div', 'm', it.s));
     li.setAttribute('data-id', it.id);
-    li.onclick = function () { go({ v: 'detail', k: S.key, id: it.id }); };
+    li.onclick = function () { go({ v: 'detail', k: S.key, id: it.id }, S.view === 'detail'); };   // 3列で記事から別の記事へは積まない（Esc で一覧へ）
     box.appendChild(li);
   });
   $('lFoot').classList.toggle('hidden', !anyUnread);
@@ -406,7 +438,7 @@ $('lMode').onclick = function (e) {
   S.shown = {};
   S.items.forEach(function (it) { if (!it.r) S.shown[it.id] = true; });
   renderList();
-  window.scrollTo(0, 0);
+  setPaneY('list', 0);
 };
 $('lMuted').onclick = function () {
   S.filterOn = !S.filterOn;
@@ -450,8 +482,10 @@ function openDetail(id) {
   var body = $('dBody'); body.textContent = '';
   it.s.split('\n').forEach(function (p) { if (p.trim()) body.appendChild(el('p', '', p)); });
   $('dNote').textContent = '';
-  show('detail');
   if (!it.r) { it.r = Date.now(); markRead([it.id]); }
+  show('detail');
+  // 3列：中の一覧の既読・未読の数を描き直し、読んでいる記事に印を付けて見える位置へ（左の数は route が描き直す）
+  if (wide()) { keepY('list', renderList); showCur(); }
   loadBody(it, s);
 }
 function loadBody(it, s) {
@@ -476,8 +510,20 @@ $('dNext').onclick = function () {
   var list = visibleItems(), i = list.indexOf(S.cur);
   var next = list[i + 1];
   if (next) go({ v: 'detail', k: S.key, id: next.id }, true);
-  else { toast('この一覧の最後の記事です'); back(); }
+  else { toast('この一覧の最後の記事です'); if (!wide()) back(); }
 };
+/** 前の記事（キーボードの k）。 */
+function prevItem() {
+  var list = visibleItems(), i = list.indexOf(S.cur);
+  if (i > 0) go({ v: 'detail', k: S.key, id: list[i - 1].id }, true);
+  else toast('この一覧の最初の記事です');
+}
+/** 一覧から記事へ（キーボードの j/k）：前に読んだ記事の次（前）、無ければ一番上。 */
+function openFromList(step) {
+  var list = visibleItems(), i = list.indexOf(S.cur);
+  var it = i < 0 ? list[0] : list[i + step];
+  if (it) go({ v: 'detail', k: S.key, id: it.id });
+}
 
 // ---------- 設定（非表示のキーワード） ----------
 function scopeLabel(s) {
@@ -583,7 +629,7 @@ function poll() {
       else old.forEach(function (s) { revalidate(s.key, true); });
     }
     if (open) syncCounts(cur);  // 既読の送信が届く前の数を出さない
-    if (S.view === 'sites') { var y = window.scrollY; renderSites(); window.scrollTo(0, y); }
+    if (S.view === 'sites' || wide()) keepY('sites', renderSites);
   }, QUIET);
 }
 setInterval(function () { if (document.visibilityState === 'visible') poll(); }, 3 * 60 * 1000);
@@ -591,9 +637,15 @@ document.addEventListener('visibilitychange', function () {
   if (document.visibilityState === 'visible' && Date.now() - S.lastPoll > 60 * 1000) poll();
 });
 document.addEventListener('keydown', function (e) {
-  if (e.target.tagName === 'INPUT') { if (e.key === 'Escape') e.target.blur(); return; }
-  if (e.key === 'Escape' && S.view !== 'sites') back();
-  else if ((e.key === 'j' || e.key === 'ArrowRight') && S.view === 'detail') $('dNext').click();
+  var tag = e.target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  var k = e.key;
+  if (k === 'Escape' && S.view !== 'sites' && S.view !== 'token') back();
+  else if (S.view === 'detail' && (k === 'j' || k === 'ArrowRight')) $('dNext').click();
+  else if (S.view === 'detail' && (k === 'k' || k === 'ArrowLeft')) prevItem();
+  else if (S.view === 'list' && (k === 'j' || k === 'k')) openFromList(k === 'j' ? 1 : 0);
+  else if (S.view === 'detail' && k === 'v' && S.cur && S.cur.l) window.open(S.cur.l, '_blank', 'noopener');
 });
 
 // ---------- token（初めて使う端末） ----------

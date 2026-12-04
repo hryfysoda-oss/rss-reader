@@ -85,3 +85,24 @@ article.detail { padding: 14px 16px 30px; }
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #333; color: #fff; padding: 9px 16px; border-radius: 8px;
   font-size: 14px; z-index: 20; max-width: 90%; }
 .hidden { display: none !important; }
+
+/* ---- PC（幅 1000px 以上）：左 サイト／中 記事一覧／右 記事 の3列。それぞれの列が別にスクロールする。app.js が body に wide を付ける ---- */
+.ph { display: none; }
+body.wide .wrap { max-width: none; display: grid; grid-template-columns: minmax(240px, 300px) minmax(340px, 440px) minmax(0, 1fr); height: 100vh; }
+body.wide #vSites, body.wide #vList, body.wide #vDetail, body.wide #vSettings { height: 100vh; overflow-y: auto; min-width: 0; }
+body.wide #vSites, body.wide #vList { border-right: 1px solid var(--line); }
+body.wide #vSites { background: var(--card); }
+body.wide #vSites header.bar { background: var(--card); }
+body.wide #vSites .bar h1 { font-size: 16px; }
+body.wide .site { padding: 7px 12px 7px 20px; font-size: 15px; border-bottom: none; }
+body.wide .folder { padding: 14px 12px 4px; }
+body.wide .site:hover { background: var(--bg); }
+body.wide .site.sel { background: var(--bg); box-shadow: inset 3px 0 0 var(--accent); font-weight: bold; }
+body.wide .item { padding: 9px 12px; }
+body.wide #bListBack, body.wide #bDetailBack, body.wide #dList { display: none; }
+body.wide .none > .ph { display: block; padding-top: 30vh; }
+body.wide .none > :not(.ph) { display: none !important; }
+body.wide article.detail { max-width: 760px; padding: 18px 28px 40px; }
+body.wide #vSites { grid-column: 1; grid-row: 1; }
+body.wide #vList { grid-column: 2; grid-row: 1; }
+body.wide #vDetail, body.wide #vSettings { grid-column: 3; grid-row: 1; }
