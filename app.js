@@ -202,7 +202,17 @@ function restoreCache() {
   } catch (e) {}
 }
 
-/** 取り直した記事を手元に入れる。手元で既読にしたものは既読のまま、サーバーで既読のものは既読に。
+// まだサーバーに届いていない既読（id → 時刻）。これだけは取り直した中身より手元を優先する
+var unsent = {};
+function markRead(ids) {
+  if (!ids.length) return;
+  var now = Date.now();
+  ids.forEach(function (id) { unsent[id] = now; });
+  call('rss_api_mark', [ids, true], function () { ids.forEach(function (id) { delete unsent[id]; }); });
+  saveCache();
+}
+
+/** 取り直した記事を手元に入れる。既読・未読はサーバーに合わせる（まだ送っていない既読だけは手元のまま）。
     開いている一覧（open=true）は並びを変えず、新しい記事があればお知らせ（pending）にする。 */
 function mergeFresh(key, fresh, at, open) {
   var c = S.cache[key];
@@ -210,8 +220,9 @@ function mergeFresh(key, fresh, at, open) {
   var byId = {}, added = 0;
   c.items.forEach(function (it) { byId[it.id] = it; });
   fresh.forEach(function (f) {
+    if (!f.r && unsent[f.id]) f.r = unsent[f.id];
     var o = byId[f.id];
-    if (o) { if (!o.r && f.r) o.r = f.r; if (o.r && !f.r) f.r = o.r; }
+    if (o) o.r = f.r;
     else if (!f.r) added++;
   });
   if (!open) { c.items = fresh; c.pending = null; c.loadedAt = at; }
@@ -362,7 +373,7 @@ function allReadNext() {
   var ids = S.items.filter(function (it) { return !it.r; }).map(function (it) { return it.id; });
   var now = Date.now();
   S.items.forEach(function (it) { if (!it.r) it.r = now; });
-  if (ids.length) { call('rss_api_mark', [ids, true]); saveCache(); }
+  markRead(ids);
   var s = site(S.key); if (s) { s.unread = 0; s.unreadAll = 0; }
   var i = S.sites.indexOf(s), next = null;
   for (var j = 1; j <= S.sites.length; j++) {
@@ -388,7 +399,7 @@ function openDetail(id) {
   it.s.split('\n').forEach(function (p) { if (p.trim()) body.appendChild(el('p', '', p)); });
   $('dNote').textContent = '';
   show('detail');
-  if (!it.r) { it.r = Date.now(); call('rss_api_mark', [[it.id], true]); saveCache(); }
+  if (!it.r) { it.r = Date.now(); markRead([it.id]); }
   loadBody(it, s);
 }
 function loadBody(it, s) {
