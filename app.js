@@ -244,7 +244,7 @@ function loadAll() {
     setSites(d);
     S.sites.forEach(function (s) { mergeFresh(s.key, items[s.key] || [], newest(s), listOpen(s.key)); });
     if (S.view === 'sites') { var y = window.scrollY; renderSites(); window.scrollTo(0, y); }
-    else if (S.key) rerenderOpen(S.key);
+    else if (S.key && !autoApply(S.key)) rerenderOpen(S.key);
   }, QUIET);
 }
 function stale(s, c) {
@@ -270,7 +270,7 @@ function openList(key) {
     show('list');
     renderList();
     window.scrollTo(0, 0);
-    if (s && stale(s, c)) revalidate(key);
+    if (s && stale(s, c)) revalidate(key, true);
     return;
   }
   S.items = [];
@@ -285,12 +285,20 @@ function openList(key) {
     window.scrollTo(0, 0);
   });
 }
-/** 裏でサイトを取り直す。既読はそのまま反映（並びは変えない）。新しい記事はお知らせを出して、タップで入れる。 */
-function revalidate(key) {
+/** 一覧の一番上にいる（まだスクロールしていない）ときは、新しい記事をお知らせを出さずにそのまま入れる。 */
+function autoApply(key) {
+  var c = S.cache[key];
+  if (!c || !c.pending || S.view !== 'list' || S.key !== key || window.scrollY > 80) return false;
+  applyPending();
+  return true;
+}
+/** 裏でサイトを取り直す。既読はそのまま反映（並びは変えない）。新しい記事は、auto（一覧を開いた直後）で一番上にいれば
+ *  そのまま入れ、読んでいる途中ならお知らせを出してタップで入れる。 */
+function revalidate(key, auto) {
   var at = newest(site(key));
   call('rss_api_items', [key], function (fresh) {
     mergeFresh(key, fresh, at, listOpen(key));
-    rerenderOpen(key);
+    if (!(auto && autoApply(key))) rerenderOpen(key);
   }, QUIET);
 }
 /** お知らせのタップ：取り直した記事に入れ替える（手元で既読にしたものは既読のまま）。 */
