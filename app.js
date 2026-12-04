@@ -1,0 +1,528 @@
+// RSSリーダーの画面（GitHub Pages）。データは Apps Script の Web API（config.js の RSS_API。token はブラウザに覚える）。
+var S = {
+  sites: [],          // サイト一覧（サーバーの rss_sites_）
+  fetchedAt: 0,
+  view: 'sites',
+  key: null,          // 開いているサイト
+  items: [],          // 開いているサイトの記事
+  cache: {},          // 記事の手元のキャッシュ（サイト → {items, loadedAt, pending}）
+  shown: {},          // 一覧を開いたときに未読だった記事（読んでも一覧を開き直すまで表示しておく）
+  filters: [],        // 非表示のルール [{w, s}]（サーバーの RSS_FILTERS）
+  mode: (function () { try { return localStorage.getItem('rssMode') === 'all' ? 'all' : 'unread'; } catch (e) { return 'unread'; } })(),
+  filterOn: (function () { try { return localStorage.getItem('rssFilter') !== 'off'; } catch (e) { return true; } })(),  // 端末ごとに覚える
+  cur: null,          // 開いている記事
+  scroll: { sites: 0, list: 0 },
+  pages: {},          // 本文のキャッシュ（URL → 組み直した HTML）
+  lastPoll: Date.now()
+};
+var $ = function (id) { return document.getElementById(id); };
+var QUIET = function () {}; QUIET.quiet = true;   // 裏の読み込みの失敗は知らせない（オフライン等）
+
+// ---------- サーバー呼び出し（Apps Script の Web API） ----------
+var TOKEN_KEY = 'rssToken';
+function token() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
+function apiGet(type, params) {
+  var q = 'type=' + encodeURIComponent(type) + '&token=' + encodeURIComponent(token());
+  Object.keys(params || {}).forEach(function (k) { q += '&' + k + '=' + encodeURIComponent(params[k]); });
+  return fetch(RSS_API + '?' + q, { cache: 'no-store' });
+}
+function apiPost(type, body) {
+  body = body || {};
+  body.type = type; body.token = token();
+  // text/plain にして、ブラウザの事前確認（Apps Script は応えない）を起こさない
+  return fetch(RSS_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+}
+var API = {
+  rss_api_sites: function () { return apiGet('sites'); },
+  rss_api_all: function () { return apiGet('all'); },
+  rss_api_items: function (key) { return apiGet('items', { key: key }); },
+  rss_api_page: function (url) { return apiGet('page', { url: url }); },
+  rss_api_mark: function (ids, read) { return apiPost('mark', { ids: ids, read: read !== false }); },
+  rss_api_filters: function (rules) { return apiPost('filters', { rules: rules }); },
+  rss_api_refresh: function () { return apiPost('refresh'); }
+};
+function call(fn, args, ok, ng) {
+  if (window.RSS_TRANSPORT) return window.RSS_TRANSPORT(fn, args, ok, ng);   // 試験用
+  var fail = function (msg) { if (!(ng && ng.quiet)) toast('エラー：' + msg); if (ng) ng(msg); };
+  API[fn].apply(null, args || [])
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function (d) {
+      if (d && d.ok) { (ok || function () {})(d.result); return; }
+      if (d && d.error === 'token') { askToken('token が違います。入れ直してください。'); if (ng) ng('token'); return; }
+      fail(d && d.error || '応答が読めません');
+    })
+    .catch(function (e) { fail(navigator.onLine === false ? 'オフラインです' : (e && e.message || e)); });
+}
+function toast(msg) {
+  var t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(function () { t.remove(); }, 3500);
+}
+function el(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function fmtTime(ms) {
+  if (!ms) return '';
+  var d = new Date(Number(ms)), n = new Date();
+  var hm = d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2);
+  return d.toDateString() === n.toDateString() ? hm : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm;
+}
+function site(key) { for (var i = 0; i < S.sites.length; i++) if (S.sites[i].key === key) return S.sites[i]; return null; }
+
+// 非表示の判定（filter.js の rss_muted_ と同じ）
+function norm(s) { return String(s || '').normalize('NFKC').toLowerCase(); }
+function mutedBy(title, f) {
+  if (!f) return null;
+  var t = norm(title);
+  for (var i = 0; i < S.filters.length; i++) {
+    var r = S.filters[i];
+    if (r.s !== '*' && r.s !== 'f:' + f.folder && r.s !== 'k:' + f.key) continue;
+    if (t.indexOf(norm(r.w)) >= 0) return r;
+  }
+  return null;
+}
+// サイトの未読の数・一番新しい未読（フィルター ON なら隠すものを除いた数、OFF なら全部）
+function cnt(s) { return S.filterOn ? s.unread : (s.unreadAll || 0); }
+/** 読んでいるサイトの数を、手元の記事から数え直す（既読の送信が届く前でも合うように）。 */
+function syncCounts(s) {
+  if (!s) return;
+  s.unreadAll = S.items.filter(function (it) { return !it.r; }).length;
+  s.unread = S.items.filter(function (it) { return !it.r && !mutedBy(it.t, s); }).length;
+}
+function unreadCount() {
+  var f = site(S.key);
+  return S.items.filter(function (it) { return !it.r && (!S.filterOn || !mutedBy(it.t, f)); }).length;
+}
+
+// ---------- 画面の切り替え（戻るボタン・Android の戻るに合わせる） ----------
+function show(view) {
+  if (S.view === 'sites' || S.view === 'list') S.scroll[S.view] = window.scrollY;
+  S.view = view;
+  $('vSites').classList.toggle('hidden', view !== 'sites');
+  $('vList').classList.toggle('hidden', view !== 'list');
+  $('vDetail').classList.toggle('hidden', view !== 'detail');
+  $('vSettings').classList.toggle('hidden', view !== 'settings');
+  $('vToken').classList.toggle('hidden', view !== 'token');
+  window.scrollTo(0, view === 'detail' || view === 'settings' ? 0 : (S.scroll[view] || 0));
+}
+// 戻る（ブラウザ・Android の戻る）は history で。試験では RSS_NAV で差し替える
+var NAV = window.RSS_NAV || {
+  push: function (s) { history.pushState(s, ''); },
+  replace: function (s) { history.replaceState(s, ''); },
+  onChange: function (f) { window.addEventListener('popstate', function (e) { f(e.state); }); }
+};
+function go(state, replace) {
+  if (replace) NAV.replace(state);
+  else NAV.push(state);
+  route(state);
+}
+function route(st) {
+  st = st || { v: 'sites' };
+  // サイト一覧から入るときは開き直す（キャッシュから出し、要れば裏で取り直す）。記事・設定から戻るときは位置を保つ
+  if (st.v === 'list') { if (S.key !== st.k || S.view === 'sites') openList(st.k); else { renderList(); show('list'); } }
+  else if (st.v === 'detail' && S.key === st.k) openDetail(st.id);
+  else if (st.v === 'settings') openSettings(st.k);
+  else { renderSites(); show('sites'); }
+}
+NAV.onChange(function (st) { route(st); });
+function back() { history.back(); }
+
+// ---------- サイト一覧 ----------
+function setSites(d) {
+  if (!d || !d.feeds) return;
+  S.sites = d.feeds; S.fetchedAt = d.fetchedAt; S.filters = d.filters || [];
+  if (d.version) $('appVer').textContent = '画面 ' + RSS_WEB_VERSION + '／サーバー ' + d.version;
+}
+function renderSites() {
+  var box = $('sBody'), total = 0, folder = null;
+  box.textContent = '';
+  var ul = el('ul', 'list');
+  S.sites.forEach(function (s) {
+    total += cnt(s);
+    if (s.folder !== folder) { folder = s.folder; if (folder) ul.appendChild(el('li', 'folder', folder)); }
+    var li = el('li', 'site' + (cnt(s) ? '' : ' zero'));
+    var name = el('span', 'name', s.title);
+    if (s.err) { name.appendChild(document.createElement('br')); name.appendChild(el('span', 'err', '⚠ ' + s.err)); }
+    li.appendChild(name);
+    li.appendChild(el('span', 'count', String(cnt(s))));
+    li.onclick = function () { go({ v: 'list', k: s.key }); };
+    ul.appendChild(li);
+  });
+  box.appendChild(ul);
+  $('sTotal').textContent = total ? '未読 ' + total : '未読なし';
+  $('sFetched').textContent = S.fetchedAt ? fmtTime(S.fetchedAt) + ' 取得' : '';
+}
+$('bRefresh').onclick = function () {
+  var b = this; b.disabled = true; b.textContent = '取得中…';
+  call('rss_api_refresh', [], function (d) {
+    b.disabled = false; b.textContent = '更新';
+    setSites(d); renderSites(); toast('新しい記事 ' + (d.added || 0) + ' 件');
+  }, function () { b.disabled = false; b.textContent = '更新'; });
+};
+
+// ---------- 記事一覧 ----------
+// 記事は手元に持つ（S.cache：サイト → {items, loadedAt, pending}）。ブラウザ（localStorage）にも保存し、次に開いたときは
+// 保存した分からすぐ出す。起動時に裏で全サイト分を1回で読んで入れ替え（loadAll）、開いているサイトは新しい記事をお知らせにする。
+// サイトを開くとき、サーバーに新しい記事・別の端末での既読があるときだけ、裏でそのサイトを取り直す（revalidate）。
+var STORE_KEY = 'rssCache1';
+function newest(s) { return s ? Math.max(s.latest || 0, s.latestAll || 0) : 0; }
+function cacheSet(key, items) { S.cache[key] = { items: items, loadedAt: newest(site(key)), pending: null }; saveCache(); }
+
+/** ブラウザへの保存（まとめて0.5秒後）。入りきらなければ、要約を短くして未読だけにしてもう一度。 */
+function saveCache() {
+  clearTimeout(S.saveTimer);
+  S.saveTimer = setTimeout(function () {
+    var full = {}, slim = {};
+    Object.keys(S.cache).forEach(function (k) {
+      var c = S.cache[k];
+      full[k] = { items: c.items, loadedAt: c.loadedAt };
+      slim[k] = { loadedAt: 0, items: c.items.filter(function (it) { return !it.r; }).map(function (it) {
+        return { id: it.id, t: it.t, l: it.l, d: it.d, s: String(it.s || '').slice(0, 150), r: it.r, a: it.a };
+      }) };
+    });
+    var sites = { feeds: S.sites, fetchedAt: S.fetchedAt, filters: S.filters };
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ savedAt: Date.now(), sites: sites, cache: full })); return; } catch (e) {}
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ savedAt: Date.now(), sites: sites, cache: slim })); return; } catch (e) {}
+    try { localStorage.removeItem(STORE_KEY); } catch (e) {}
+  }, 500);
+}
+function restoreCache() {
+  try {
+    var d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    if (!d || !d.cache) return;
+    if (d.sites) setSites(d.sites);
+    S.sites.forEach(function (s) {
+      var c = d.cache[s.key];
+      if (c && c.items) S.cache[s.key] = { items: c.items, loadedAt: c.loadedAt || 0, pending: null };
+    });
+  } catch (e) {}
+}
+
+/** 取り直した記事を手元に入れる。手元で既読にしたものは既読のまま、サーバーで既読のものは既読に。
+    開いている一覧（open=true）は並びを変えず、新しい記事があればお知らせ（pending）にする。 */
+function mergeFresh(key, fresh, at, open) {
+  var c = S.cache[key];
+  if (!c) { cacheSet(key, fresh); return; }
+  var byId = {}, added = 0;
+  c.items.forEach(function (it) { byId[it.id] = it; });
+  fresh.forEach(function (f) {
+    var o = byId[f.id];
+    if (o) { if (!o.r && f.r) o.r = f.r; if (o.r && !f.r) f.r = o.r; }
+    else if (!f.r) added++;
+  });
+  if (!open) { c.items = fresh; c.pending = null; c.loadedAt = at; }
+  else if (added) c.pending = fresh;
+  else c.loadedAt = Math.max(c.loadedAt, at);
+  saveCache();
+}
+function listOpen(key) { return S.key === key && S.view !== 'sites'; }
+function rerenderOpen(key) {
+  if (!listOpen(key)) return;
+  if (S.view === 'list') { var y = window.scrollY; renderList(); window.scrollTo(0, y); }
+  showBanner(!!S.cache[key].pending);
+}
+
+function loadAll() {
+  call('rss_api_all', [], function (d) {
+    var items = d.items || {};
+    delete d.items;
+    setSites(d);
+    S.sites.forEach(function (s) { mergeFresh(s.key, items[s.key] || [], newest(s), listOpen(s.key)); });
+    if (S.view === 'sites') { var y = window.scrollY; renderSites(); window.scrollTo(0, y); }
+    else if (S.key) rerenderOpen(S.key);
+  }, QUIET);
+}
+function stale(s, c) {
+  return newest(s) > c.loadedAt || (s.unreadAll || 0) !== c.items.filter(function (it) { return !it.r; }).length;
+}
+function useItems(c) {
+  S.items = c.items;
+  S.shown = {};
+  S.items.forEach(function (it) { if (!it.r) S.shown[it.id] = true; });
+}
+function showBanner(on) {
+  $('lBanner').textContent = '新しい記事があります（タップで入れる）';
+  $('lBanner').classList.toggle('hidden', !on);
+}
+function openList(key) {
+  var s = site(key), c = S.cache[key];
+  S.key = key; S.scroll.list = 0;
+  $('lTitle').textContent = s ? s.title : '';
+  $('lSearch').value = '';
+  showBanner(c && c.pending);
+  if (c) {
+    useItems(c);
+    show('list');
+    renderList();
+    window.scrollTo(0, 0);
+    if (s && stale(s, c)) revalidate(key);
+    return;
+  }
+  S.items = [];
+  $('lBody').textContent = '';
+  $('lBody').appendChild(el('li', 'empty', '読み込み中…'));
+  show('list');
+  call('rss_api_items', [key], function (items) {
+    if (!S.cache[key]) cacheSet(key, items);
+    if (S.key !== key) return;
+    useItems(S.cache[key]);
+    renderList();
+    window.scrollTo(0, 0);
+  });
+}
+/** 裏でサイトを取り直す。既読はそのまま反映（並びは変えない）。新しい記事はお知らせを出して、タップで入れる。 */
+function revalidate(key) {
+  var at = newest(site(key));
+  call('rss_api_items', [key], function (fresh) {
+    mergeFresh(key, fresh, at, listOpen(key));
+    rerenderOpen(key);
+  }, QUIET);
+}
+/** お知らせのタップ：取り直した記事に入れ替える（手元で既読にしたものは既読のまま）。 */
+function applyPending() {
+  var key = S.key, c = S.cache[key];
+  if (!c || !c.pending) { openList(key); return; }
+  var local = {};
+  c.items.forEach(function (it) { if (it.r) local[it.id] = it.r; });
+  c.pending.forEach(function (f) { if (!f.r && local[f.id]) f.r = local[f.id]; });
+  c.items = c.pending; c.pending = null;
+  c.loadedAt = newest(site(key));
+  saveCache();
+  showBanner(false);
+  useItems(c);
+  renderList();
+  window.scrollTo(0, 0);
+}
+/** 表示の切り替え（未読・既読・すべて）と検索に合う記事。非表示のものは数えて返す。 */
+function listItems() {
+  var q = norm($('lSearch').value.trim()), f = site(S.key), muted = 0;
+  var list = S.items.filter(function (it) {
+    if (q) { if ((norm(it.t) + '\n' + norm(it.s)).indexOf(q) < 0) return false; }  // 検索は既読も含める
+    else if (S.mode === 'unread') { if (it.r && !S.shown[it.id]) return false; }
+    if (mutedBy(it.t, f)) { muted++; if (S.filterOn) return false; }
+    return true;
+  });
+  return { list: list, muted: muted };
+}
+function visibleItems() { return listItems().list; }
+function renderList() {
+  var s = site(S.key), box = $('lBody'), r = listItems(), f = s;
+  var unread = unreadCount(), anyUnread = S.items.some(function (it) { return !it.r; });
+  if (s) { syncCounts(s); $('lTitle').textContent = s.title + '（' + unread + '）'; }
+  var seg = $('lMode').children;
+  for (var i = 0; i < seg.length; i++) seg[i].classList.toggle('on', seg[i].getAttribute('data-m') === S.mode);
+  var chip = $('lMuted');
+  chip.classList.toggle('off', !S.filterOn);
+  chip.textContent = S.filterOn ? 'フィルター ON' + (r.muted ? '（非表示 ' + r.muted + '）' : '')
+                                : 'フィルター OFF' + (r.muted ? '（該当 ' + r.muted + '）' : '');
+  box.textContent = '';
+  if (!r.list.length) box.appendChild(el('li', 'empty', $('lSearch').value ? '見つかりません'
+    : S.mode === 'all' ? '記事はありません' : '未読はありません'));
+  r.list.forEach(function (it) {
+    var m = mutedBy(it.t, f);
+    var li = el('li', 'item' + (it.r ? ' read' : '') + (m ? ' muted' : ''));
+    var t = el('div', 't', it.t || '（題名なし）');
+    t.appendChild(el('span', 'd', fmtTime(it.d)));
+    if (m) t.appendChild(el('span', 'mw', '非表示：' + m.w));
+    li.appendChild(t);
+    if (it.s) li.appendChild(el('div', 'm', it.s));
+    li.onclick = function () { go({ v: 'detail', k: S.key, id: it.id }); };
+    box.appendChild(li);
+  });
+  $('lFoot').classList.toggle('hidden', !anyUnread);
+}
+$('lSearch').oninput = renderList;
+$('lMode').onclick = function (e) {
+  var m = e.target.getAttribute && e.target.getAttribute('data-m');
+  if (!m) return;
+  S.mode = m;
+  try { localStorage.setItem('rssMode', m); } catch (x) {}
+  // 押したときに数え直す：この一覧で読んだ記事も「未読のみ」で消える（記事から戻ったときは位置がずれないよう残す）
+  S.shown = {};
+  S.items.forEach(function (it) { if (!it.r) S.shown[it.id] = true; });
+  renderList();
+  window.scrollTo(0, 0);
+};
+$('lMuted').onclick = function () {
+  S.filterOn = !S.filterOn;
+  try { localStorage.setItem('rssFilter', S.filterOn ? 'on' : 'off'); } catch (x) {}
+  renderList();
+};
+$('bFilter').onclick = function () { go({ v: 'settings', k: S.key }); };
+$('bListBack').onclick = back;
+$('bAllRead').onclick = $('bAllRead2').onclick = allReadNext;
+$('lBanner').onclick = applyPending;
+
+/** 一覧の未読を全部既読にして、未読のある次のサイトへ（無ければサイト一覧へ）。 */
+function allReadNext() {
+  var ids = S.items.filter(function (it) { return !it.r; }).map(function (it) { return it.id; });
+  var now = Date.now();
+  S.items.forEach(function (it) { if (!it.r) it.r = now; });
+  if (ids.length) { call('rss_api_mark', [ids, true]); saveCache(); }
+  var s = site(S.key); if (s) { s.unread = 0; s.unreadAll = 0; }
+  var i = S.sites.indexOf(s), next = null;
+  for (var j = 1; j <= S.sites.length; j++) {
+    var c = S.sites[(i + j) % S.sites.length];
+    if (cnt(c) > 0 && c !== s) { next = c; break; }
+  }
+  if (next) go({ v: 'list', k: next.key }, true);
+  else { toast('未読はもうありません'); go({ v: 'sites' }, true); }
+}
+
+// ---------- 記事 ----------
+function openDetail(id) {
+  var it = null;
+  S.items.forEach(function (x) { if (x.id === id) it = x; });
+  if (!it) { go({ v: 'list', k: S.key }, true); return; }
+  S.cur = it;
+  var s = site(S.key);
+  $('dSite').textContent = s ? s.title : '';
+  $('dTitle').textContent = it.t || '（題名なし）';
+  $('dTitle').href = it.l; $('dOpen').href = it.l;
+  $('dMeta').textContent = fmtTime(it.d);
+  var body = $('dBody'); body.textContent = '';
+  it.s.split('\n').forEach(function (p) { if (p.trim()) body.appendChild(el('p', '', p)); });
+  $('dNote').textContent = '';
+  show('detail');
+  if (!it.r) { it.r = Date.now(); call('rss_api_mark', [[it.id], true]); saveCache(); }
+  loadBody(it, s);
+}
+function loadBody(it, s) {
+  if (!it.l || (s && s.noFetch)) { $('dNote').textContent = s && s.noFetch ? 'このサイトは本文を取りに行きません（RSS の要約）' : ''; return; }
+  if (S.pages[it.l] !== undefined) { putBody(it, S.pages[it.l]); return; }
+  $('dNote').textContent = '本文を取得中…';
+  call('rss_api_page', [it.l], function (r) {
+    var html = null;
+    if (r && r.html) {
+      try { var e = rssExtract(r.html, r.url || it.l, document); if (e && e.chars > it.s.replace(/\s+/g, '').length) html = e.node.innerHTML; } catch (x) {}
+    }
+    S.pages[it.l] = html;
+    if (S.cur === it) putBody(it, html, r && r.err);
+  }, function () { if (S.cur === it) $('dNote').textContent = '本文を取れませんでした（RSS の要約）'; });
+}
+function putBody(it, html, err) {
+  if (html) { $('dBody').innerHTML = html; $('dNote').textContent = ''; }
+  else $('dNote').textContent = '本文を取り出せませんでした（RSS の要約）' + (err ? '：' + err : '');
+}
+$('bDetailBack').onclick = back;
+$('dNext').onclick = function () {
+  var list = visibleItems(), i = list.indexOf(S.cur);
+  var next = list[i + 1];
+  if (next) go({ v: 'detail', k: S.key, id: next.id }, true);
+  else { toast('この一覧の最後の記事です'); back(); }
+};
+
+// ---------- 設定（非表示のキーワード） ----------
+function scopeLabel(s) {
+  if (s === '*') return '全サイト';
+  if (s.indexOf('f:') === 0) return 'フォルダ：' + s.slice(2);
+  var f = site(s.slice(2));
+  return 'サイト：' + (f ? f.title : '（OPML から外したサイト）');
+}
+function openSettings(preset) {
+  var sel = $('fScope');
+  sel.textContent = '';
+  var opts = [['*', '全サイト']], folders = {};
+  S.sites.forEach(function (f) { if (f.folder && !folders[f.folder]) { folders[f.folder] = true; opts.push(['f:' + f.folder, 'フォルダ：' + f.folder]); } });
+  S.sites.forEach(function (f) { opts.push(['k:' + f.key, 'サイト：' + f.title]); });
+  opts.forEach(function (o) { var op = el('option', '', o[1]); op.value = o[0]; sel.appendChild(op); });
+  sel.value = preset && site(preset) ? 'k:' + preset : '*';
+  $('fWord').value = '';
+  renderRules();
+  show('settings');
+}
+function renderRules() {
+  var ul = $('fList');
+  ul.textContent = '';
+  if (!S.filters.length) { ul.appendChild(el('li', 'empty', 'キーワードはまだありません')); return; }
+  // 範囲ごと（全サイト → フォルダ → サイト）に、入れた順
+  var rank = function (s) { return s === '*' ? 0 : s.indexOf('f:') === 0 ? 1 : 2; };
+  S.filters.map(function (r, i) { return { r: r, i: i }; })
+    .sort(function (a, b) { return rank(a.r.s) - rank(b.r.s) || (a.r.s < b.r.s ? -1 : a.r.s > b.r.s ? 1 : 0) || a.i - b.i; })
+    .forEach(function (x) {
+      var li = el('li', 'rule');
+      li.appendChild(el('span', 'w', x.r.w));
+      li.appendChild(el('span', 's', scopeLabel(x.r.s)));
+      var del = el('button', '', '削除');
+      del.onclick = function () { saveFilters(S.filters.filter(function (r) { return r !== x.r; }), '「' + x.r.w + '」を削除しました'); };
+      li.appendChild(del);
+      ul.appendChild(li);
+    });
+}
+function saveFilters(rules, msg) {
+  $('fAdd').disabled = true;
+  call('rss_api_filters', [rules], function (d) {
+    $('fAdd').disabled = false;
+    setSites(d); renderRules(); toast(msg);
+  }, function () { $('fAdd').disabled = false; });
+}
+$('fAdd').onclick = function () {
+  var w = $('fWord').value.trim(), s = $('fScope').value;
+  if (!w) { $('fWord').focus(); return; }
+  if (S.filters.some(function (r) { return norm(r.w) === norm(w) && r.s === s; })) { toast('同じものがあります'); return; }
+  $('fWord').value = '';
+  saveFilters(S.filters.concat([{ w: w, s: s }]), '「' + w + '」（' + scopeLabel(s) + '）を追加しました');
+};
+$('fWord').onkeydown = function (e) { if (e.key === 'Enter') $('fAdd').click(); };
+$('bSettings').onclick = function () { go({ v: 'settings' }); };
+$('bSetBack').onclick = back;
+
+// ---------- 開いている間の更新（数分ごと・画面に戻ったとき。未読の数だけ取り直す） ----------
+function poll() {
+  S.lastPoll = Date.now();
+  call('rss_api_sites', [], function (d) {
+    setSites(d);
+    var cur = site(S.key);
+    if (S.view !== 'sites' && cur) {
+      var c = S.cache[S.key];
+      if (c && stale(cur, c)) revalidate(S.key);
+      syncCounts(cur);  // 既読の送信が届く前の数を出さない
+    }
+    if (S.view === 'sites') { var y = window.scrollY; renderSites(); window.scrollTo(0, y); }
+  }, QUIET);
+}
+setInterval(function () { if (document.visibilityState === 'visible') poll(); }, 3 * 60 * 1000);
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState === 'visible' && Date.now() - S.lastPoll > 60 * 1000) poll();
+});
+document.addEventListener('keydown', function (e) {
+  if (e.target.tagName === 'INPUT') { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === 'Escape' && S.view !== 'sites') back();
+  else if ((e.key === 'j' || e.key === 'ArrowRight') && S.view === 'detail') $('dNext').click();
+});
+
+// ---------- token（初めて使う端末） ----------
+function askToken(msg) {
+  $('tMsg').textContent = msg || '';
+  $('tInput').value = '';
+  show('token');
+}
+$('tSave').onclick = function () {
+  var t = $('tInput').value.trim();
+  if (t.length < 20) { $('tMsg').textContent = 'token が短すぎます'; return; }
+  try { localStorage.setItem(TOKEN_KEY, t); } catch (e) {}
+  start();
+};
+function start() {
+  if (!token()) { askToken(); return; }
+  go({ v: 'sites' }, true);
+  if (!S.sites.length) $('sBody').appendChild(el('p', 'empty', '読み込み中…'));
+  loadAll();
+}
+
+// 案内のリンク（…/#token=xxx）から開いたら token を覚えて、アドレスから消す
+(function () {
+  var m = location.hash.match(/token=([^&]+)/);
+  if (m) {
+    try { localStorage.setItem(TOKEN_KEY, decodeURIComponent(m[1])); } catch (e) {}
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+})();
+if ('serviceWorker' in navigator && !window.RSS_TRANSPORT) navigator.serviceWorker.register('sw.js').catch(function () {});
+restoreCache();
+start();
+

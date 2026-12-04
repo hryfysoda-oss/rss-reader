@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RSSリーダー</title>
+<base target="_blank">
+<meta name="theme-color" content="#0a66c2">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <!-- 初めて使う端末：token を入れる -->
+  <section id="vToken" class="hidden">
+    <header class="bar"><div class="row"><h1>RSSリーダー</h1></div></header>
+    <div class="settings">
+      <h3>この端末で初めて使う</h3>
+      <p class="help">案内された token を入れてください。この端末のブラウザに覚えます（案内のリンクから開いた場合は自動で入ります）。</p>
+      <div class="add">
+        <input id="tInput" placeholder="token" autocomplete="off" spellcheck="false">
+        <button class="primary" id="tSave">保存</button>
+      </div>
+      <p class="help" id="tMsg"></p>
+    </div>
+  </section>
+  <!-- サイト一覧 -->
+  <section id="vSites" class="hidden">
+    <header class="bar"><div class="row">
+      <h1>RSSリーダー <span class="sub" id="sTotal"></span></h1>
+      <span class="sub" id="sFetched"></span>
+      <button id="bRefresh" title="今すぐ全サイトを取得">更新</button>
+      <button id="bSettings" title="フィルターなどの設定">設定</button>
+    </div></header>
+    <div id="sBody"></div>
+  </section>
+  <!-- 設定 -->
+  <section id="vSettings" class="hidden">
+    <header class="bar"><div class="row">
+      <button class="back" id="bSetBack" aria-label="戻る">‹</button>
+      <h1>設定</h1>
+    </div></header>
+    <div class="settings">
+      <h3>題名のキーワードで非表示</h3>
+      <p class="help">題名にキーワードを含む記事を、一覧に出さず、未読の数にも入れません（全角・半角、大文字・小文字は区別しません）。
+        範囲は「全サイト」「フォルダ」「サイト」から選びます。一覧の「フィルター ON／OFF」で、隠すかどうかをワンタップで切り替えます。</p>
+      <div class="add">
+        <input id="fWord" placeholder="キーワード（例：トヨタ）" autocomplete="off" maxlength="50">
+        <select id="fScope"></select>
+        <button class="primary" id="fAdd">追加</button>
+      </div>
+      <ul class="list" id="fList"></ul>
+      <p class="help" id="appVer"></p>
+    </div>
+  </section>
+  <!-- 記事一覧 -->
+  <section id="vList" class="hidden">
+    <header class="bar">
+      <div class="row">
+        <button class="back" id="bListBack" aria-label="戻る">‹</button>
+        <h1 id="lTitle"></h1>
+        <button id="bAllRead" class="primary" title="この一覧をすべて既読にして、未読のある次のサイトへ">既読→次</button>
+      </div>
+      <div class="search">
+        <input id="lSearch" type="search" placeholder="この一覧を検索" autocomplete="off">
+      </div>
+      <div class="tools">
+        <div class="seg" id="lMode">
+          <button data-m="unread">未読のみ</button><button data-m="all">すべて</button>
+        </div>
+        <button class="chip" id="lMuted" title="タップでフィルターの ON／OFF を切り替え"></button>
+        <span style="flex:1"></span>
+        <button class="chip" id="bFilter" title="キーワードで非表示にする設定">フィルター設定</button>
+      </div>
+    </header>
+    <div id="lBanner" class="banner hidden"></div>
+    <ul class="list" id="lBody"></ul>
+    <div class="foot" id="lFoot"><button class="primary" id="bAllRead2">すべて既読にして次のサイトへ</button></div>
+  </section>
+  <!-- 記事 -->
+  <section id="vDetail" class="hidden">
+    <header class="bar"><div class="row">
+      <button class="back" id="bDetailBack" aria-label="戻る">‹</button>
+      <h1 id="dSite"></h1>
+    </div></header>
+    <article class="detail">
+      <h2><a id="dTitle" rel="noopener"></a></h2>
+      <div class="meta" id="dMeta"></div>
+      <div class="body" id="dBody"></div>
+      <div class="note" id="dNote"></div>
+      <div class="acts">
+        <a class="btn" id="dOpen" rel="noopener">サイトで開く</a>
+        <button class="primary" id="dNext">次の記事 ›</button>
+      </div>
+    </article>
+  </section>
+</div>
+<script src="config.js"></script>
+<script src="extract.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
