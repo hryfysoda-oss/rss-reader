@@ -46,14 +46,15 @@
     <div class="settings">
       <h3>題名のキーワードで非表示</h3>
       <p class="help">題名にキーワードを含む記事を、一覧に出さず、未読の数にも入れません（全角・半角、大文字・小文字は区別しません）。
-        範囲は「全サイト」「フォルダ」「サイト」から選びます。一覧の「フィルター ON／OFF」で、隠すかどうかをワンタップで切り替えます。
-        キーワードは「、」「,」や改行で区切って、まとめて入れられます。スプレッドシート「RSSリーダー（データ）」の filters シートでも直せます。</p>
+        キーワードはグループにまとめ、グループごとに効かせる先（全サイト・フォルダ・サイト。いくつでも）を選びます。
+        一覧の「⋯」→「フィルター ON／OFF」で、隠すかどうかを切り替えます。スプレッドシート「RSSリーダー（データ）」の filters シート（1行が1グループ）でも直せます。</p>
       <div class="add">
-        <select id="fScope"></select>
+        <select id="fGroup" aria-label="追加するグループ"></select>
         <textarea id="fWord" rows="2" placeholder="キーワード（例：トヨタ、ホンダ、日産）" autocomplete="off"></textarea>
-        <button class="primary" id="fAdd">追加</button>
+        <button class="primary" id="fAdd">グループに追加</button>
       </div>
       <p class="err hidden" id="fErr"></p>
+      <div class="ghead"><b>グループ</b><span style="flex:1"></span><button id="fNew">＋ 新しいグループ</button></div>
       <ul class="list" id="fList"></ul>
       <p class="help" id="appVer"></p>
     </div>
@@ -64,19 +65,22 @@
       <div class="row">
         <button class="back" id="bListBack" aria-label="戻る">‹</button>
         <h1 id="lTitle"></h1>
+        <button id="bTools" class="more-tools" aria-label="検索・表示の切り替え" aria-expanded="false" title="検索・表示の切り替え（/）">⋯</button>
         <button id="bAllRead" class="primary" title="この一覧をすべて既読にして、未読のある次のサイトへ">既読→次</button>
       </div>
-      <div class="search">
-        <input id="lSearch" type="search" placeholder="この一覧を検索" autocomplete="off">
-      </div>
-      <div class="tools">
-        <div class="seg" id="lMode">
-          <button data-m="unread">未読のみ</button><button data-m="all">すべて</button>
-        </div>
-        <button class="chip" id="lMuted" title="タップでフィルターの ON／OFF を切り替え"></button>
-        <span style="flex:1"></span>
-        <button class="chip" id="bFilter" title="キーワードで非表示にする設定">フィルター設定</button>
-      </div>
+      <div class="drawer" id="lTools"><div class="in">
+          <div class="search">
+            <input id="lSearch" type="search" placeholder="この一覧を検索" autocomplete="off">
+          </div>
+          <div class="tools">
+            <div class="seg" id="lMode">
+              <button data-m="unread">未読のみ</button><button data-m="all">すべて</button>
+            </div>
+            <button class="chip" id="lMuted" title="タップでフィルターの ON／OFF を切り替え"></button>
+            <span style="flex:1"></span>
+            <button class="chip" id="bFilter" title="キーワードで非表示にする設定">フィルター設定</button>
+          </div>
+      </div></div>
     </header>
     <div id="lBanner" class="banner hidden"></div>
     <ul class="list" id="lBody"></ul>

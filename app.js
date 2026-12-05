@@ -7,7 +7,8 @@ var S = {
   items: [],          // 開いているサイトの記事
   cache: {},          // 記事の手元のキャッシュ（サイト → {items, loadedAt, pending}）
   shown: {},          // 一覧を開いたときに未読だった記事（読んでも一覧を開き直すまで表示しておく）
-  filters: [],        // 非表示のルール [{w, s}]（サーバーの RSS_FILTERS）
+  filters: [],        // 非表示のルール [{w, s, g}]（サーバーの filters シートから。g はグループ名）
+  groups: [],         // フィルターのグループ [{n 名前, s [適用先], w [キーワード], m メモ}]（設定画面で直す）
   mode: (function () { try { return localStorage.getItem('rssMode') === 'all' ? 'all' : 'unread'; } catch (e) { return 'unread'; } })(),
   filterOn: (function () { try { return localStorage.getItem('rssFilter') !== 'off'; } catch (e) { return true; } })(),  // 端末ごとに覚える
   cur: null,          // 開いている記事
@@ -39,7 +40,7 @@ var API = {
   rss_api_items: function (key) { return apiGet('items', { key: key }); },
   rss_api_page: function (url) { return apiGet('page', { url: url }); },
   rss_api_mark: function (ids, read, feed, upto) { return apiPost('mark', { ids: ids, read: read !== false, feed: feed, upto: upto }); },
-  rss_api_filters: function (rules) { return apiPost('filters', { rules: rules }); },
+  rss_api_filters: function (groups) { return apiPost('filters', { groups: groups }); },
   rss_api_refresh: function () { return apiPost('refresh'); }
 };
 function call(fn, args, ok, ng) {
@@ -213,6 +214,7 @@ function showCur() {
 function setSites(d) {
   if (!d || !d.feeds) return;
   S.sites = d.feeds; S.fetchedAt = d.fetchedAt; S.filters = d.filters || []; S.filterErrors = d.filterErrors || [];
+  S.groups = d.filterGroups || groupsFromRules(S.filters);
   pruneUnsent();
   S.sites.forEach(function (s) {   // 「既読→次」の後、それより新しい記事が無いサイトは、既読が届く前の数を出さない
     var uf = unsentFeed[s.key];
@@ -267,7 +269,7 @@ function saveCache() {
         return { id: it.id, t: it.t, l: it.l, d: it.d, s: String(it.s || '').slice(0, 150), r: it.r, a: it.a };
       }) };
     });
-    var sites = { feeds: S.sites, fetchedAt: S.fetchedAt, filters: S.filters };
+    var sites = { feeds: S.sites, fetchedAt: S.fetchedAt, filters: S.filters, filterGroups: S.groups };
     try { localStorage.setItem(STORE_KEY, JSON.stringify({ savedAt: Date.now(), sites: sites, cache: full, syncAt: S.syncAt, fullAt: S.fullAt })); return; } catch (e) {}
     try { localStorage.setItem(STORE_KEY, JSON.stringify({ savedAt: Date.now(), sites: sites, cache: slim })); return; } catch (e) {}
     try { localStorage.removeItem(STORE_KEY); } catch (e) {}
@@ -380,6 +382,7 @@ function openList(key) {
   S.key = key; S.scroll.list = 0;
   $('lTitle').textContent = s ? s.title : '';
   $('lSearch').value = '';
+  setTools(false);
   showBanner(c && c.pending);
   if (c) {
     useItems(c);
@@ -454,6 +457,7 @@ function renderList() {
   chip.classList.toggle('off', !S.filterOn);
   chip.textContent = S.filterOn ? 'フィルター ON' + (r.muted ? '（非表示 ' + r.muted + '）' : '')
                                 : 'フィルター OFF' + (r.muted ? '（該当 ' + r.muted + '）' : '');
+  toolsMark();
   box.textContent = '';
   if (!r.list.length) box.appendChild(el('li', 'empty', $('lSearch').value ? '見つかりません'
     : S.mode === 'all' ? '記事はありません' : '未読はありません'));
@@ -462,7 +466,7 @@ function renderList() {
     var li = el('li', 'item' + (it.r ? ' read' : '') + (m ? ' muted' : ''));
     var t = el('div', 't', it.t || '（題名なし）');
     t.appendChild(el('span', 'd', fmtTime(it.d)));
-    if (m) t.appendChild(el('span', 'mw', '非表示：' + m.w));
+    if (m) { var mw = el('span', 'mw', '非表示：' + m.w); if (m.g) mw.title = 'グループ：' + m.g; t.appendChild(mw); }
     li.appendChild(t);
     if (it.s) li.appendChild(el('div', 'm', it.s));
     li.setAttribute('data-id', it.id);
@@ -476,6 +480,18 @@ function renderList() {
   $('lFoot').classList.toggle('hidden', !anyUnread);
 }
 $('lSearch').oninput = renderList;
+// 一覧の上の検索・表示の切り替え・フィルターは普段使わないので畳んでおき、「⋯」で下にせり出す（2026/12/05 ユーザー指示）
+function setTools(open) {
+  $('lTools').classList.toggle('open', open);
+  $('bTools').setAttribute('aria-expanded', open ? 'true' : 'false');
+  toolsMark();
+}
+/** 畳んでいても、検索中・「すべて」・フィルター OFF のときは「⋯」に印を付ける（ふだんと違う表示になっていると分かるように）。 */
+function toolsMark() {
+  var odd = !!$('lSearch').value.trim() || S.mode === 'all' || !S.filterOn;
+  $('bTools').classList.toggle('dot', odd && !$('lTools').classList.contains('open'));
+}
+$('bTools').onclick = function () { setTools(!$('lTools').classList.contains('open')); };
 $('lMode').onclick = function (e) {
   var m = e.target.getAttribute && e.target.getAttribute('data-m');
   if (!m) return;
@@ -656,24 +672,54 @@ function openFromList(step) {
   if (it) go({ v: 'detail', k: S.key, id: it.id });
 }
 
-// ---------- 設定（非表示のキーワード） ----------
+// ---------- 設定（非表示のキーワード。グループごと） ----------
+// グループ＝名前・適用先（全サイト／フォルダ／サイトを複数）・キーワード。シートの1行が1グループ（filter.js）。
+// 画面から保存するとグループを全部送り直す（並び・メモはそのまま）。
 function scopeLabel(s) {
   if (s === '*') return '全サイト';
   if (s.indexOf('f:') === 0) return 'フォルダ：' + s.slice(2);
   var f = site(s.slice(2));
   return 'サイト：' + (f ? f.title : '（OPML から外したサイト）');
 }
-function openSettings(preset) {
-  var sel = $('fScope');
-  sel.textContent = '';
+function scopeOptions() {
   var opts = [['*', '全サイト']], folders = {};
   S.sites.forEach(function (f) { if (f.folder && !folders[f.folder]) { folders[f.folder] = true; opts.push(['f:' + f.folder, 'フォルダ：' + f.folder]); } });
   S.sites.forEach(function (f) { opts.push(['k:' + f.key, 'サイト：' + f.title]); });
-  opts.forEach(function (o) { var op = el('option', '', o[1]); op.value = o[0]; sel.appendChild(op); });
-  sel.value = preset && site(preset) ? 'k:' + preset : '*';
+  return opts;
+}
+/** グループがそのサイトに効くか。 */
+function applies(g, f) {
+  return !!f && g.s.some(function (s) { return s === '*' || s === 'f:' + f.folder || s === 'k:' + f.key; });
+}
+/** サーバーがグループを返さないとき（前の版）：適用先ごとに1グループ。 */
+function groupsFromRules(rules) {
+  var by = {}, out = [];
+  (rules || []).forEach(function (r) {
+    if (!by[r.s]) { by[r.s] = { n: scopeLabel(r.s), s: [r.s], w: [], m: '' }; out.push(by[r.s]); }
+    by[r.s].w.push(r.w);
+  });
+  return out;
+}
+var editing = null;   // 開いているグループの番号（新しいグループは -1）
+function openSettings(preset) {
+  S.preset = preset && site(preset) ? preset : null;
+  editing = null; S.newDraft = null;
   $('fWord').value = '';
-  renderRules();
+  fillQuick();
+  renderGroups();
   show('settings');
+}
+/** 「グループに追加」の選択肢。開いていたサイトに効くグループを先に選んでおく。 */
+function fillQuick() {
+  var sel = $('fGroup'), f = S.preset && site(S.preset), pick = -1;
+  sel.textContent = '';
+  S.groups.forEach(function (g, i) {
+    var op = el('option', '', g.n + '（' + g.w.length + '）');
+    op.value = String(i); sel.appendChild(op);
+    if (pick < 0 && applies(g, f)) pick = i;
+  });
+  var op = el('option', '', '＋ 新しいグループ'); op.value = 'new'; sel.appendChild(op);
+  sel.value = pick >= 0 ? String(pick) : S.groups.length ? '0' : 'new';
 }
 /** キーワードの欄を分ける（、 , ， 改行）。サーバーの rss_splitWords_ と同じ。 */
 function splitWords(text) {
@@ -685,64 +731,123 @@ function splitWords(text) {
   });
   return out;
 }
-/** 範囲ごとに1つの欄（キーワードを「、」でつないだもの）。直して「保存」、範囲ごと「削除」。 */
-function renderRules() {
+function copyGroups() {
+  return S.groups.map(function (g) { return { n: g.n, s: g.s.slice(), w: g.w.slice(), m: g.m || '' }; });
+}
+function newDraft(words) {
+  return { n: '', s: S.preset ? ['k:' + S.preset] : ['*'], w: words || [], m: '' };
+}
+function renderGroups() {
   var ul = $('fList');
   ul.textContent = '';
   $('fErr').textContent = (S.filterErrors || []).length ? 'シートで読めなかった行：\n' + S.filterErrors.join('\n') : '';
   $('fErr').classList.toggle('hidden', !(S.filterErrors || []).length);
-  if (!S.filters.length) { ul.appendChild(el('li', 'empty', 'キーワードはまだありません')); return; }
-  var by = {}, scopes = [];
-  S.filters.forEach(function (r) { if (!by[r.s]) { by[r.s] = []; scopes.push(r.s); } by[r.s].push(r.w); });
-  scopes.forEach(function (sc) {
-    var li = el('li', 'rule');
-    li.setAttribute('data-scope', sc);
-    li.appendChild(el('div', 's', scopeLabel(sc) + '（' + by[sc].length + '）'));
-    var ta = el('textarea', 'w');
-    ta.rows = Math.min(6, Math.max(2, Math.ceil(by[sc].join('、').length / 24)));
-    ta.value = by[sc].join('、');
-    li.appendChild(ta);
-    var ops = el('div', 'ops'), save = el('button', 'primary', '保存'), del = el('button', '', '範囲ごと削除');
-    save.onclick = function () {
-      var words = splitWords(ta.value);
-      saveFilters(replaceScope(sc, words), scopeLabel(sc) + '：' + words.length + '件にしました');
-    };
-    del.onclick = function () {
-      if (!confirm(scopeLabel(sc) + ' のキーワード ' + by[sc].length + '件を削除しますか？')) return;
-      saveFilters(replaceScope(sc, []), scopeLabel(sc) + ' を削除しました');
-    };
-    ops.appendChild(del); ops.appendChild(save);
-    li.appendChild(ops);
+  if (!S.groups.length && editing !== -1) ul.appendChild(el('li', 'empty', 'グループはまだありません'));
+  S.groups.forEach(function (g, i) { ul.appendChild(groupRow(g, i)); });
+  if (editing === -1) {
+    var li = el('li', 'group open');
+    li.appendChild(el('div', 'gh', '新しいグループ'));
+    li.appendChild(groupEditor(S.newDraft, -1));
     ul.appendChild(li);
-  });
+  }
 }
-/** その範囲のキーワードを words に入れ替えたルール（ほかの範囲の並びはそのまま）。 */
-function replaceScope(sc, words) {
-  var out = [], done = false;
-  S.filters.forEach(function (r) {
-    if (r.s !== sc) { out.push(r); return; }
-    if (!done) { words.forEach(function (w) { out.push({ w: w, s: sc }); }); done = true; }
-  });
-  if (!done) words.forEach(function (w) { out.push({ w: w, s: sc }); });
-  return out;
+/** グループの行：名前・キーワードの数・適用先。押すと編集の欄を開く（もう一度押すと閉じる）。 */
+function groupRow(g, i) {
+  var li = el('li', 'group' + (editing === i ? ' open' : ''));
+  var head = el('div', 'gh');
+  head.appendChild(el('b', '', g.n));
+  head.appendChild(el('span', 'gc', g.w.length + '語'));
+  head.appendChild(el('div', 'gs', g.s.length ? g.s.map(scopeLabel).join('・') : '適用先なし（効いていません）'));
+  if (editing !== i && g.w.length) head.appendChild(el('div', 'gw', g.w.join('、')));
+  head.onclick = function () { editing = editing === i ? null : i; S.newDraft = null; renderGroups(); };
+  li.appendChild(head);
+  if (editing === i) li.appendChild(groupEditor({ n: g.n, s: g.s.slice(), w: g.w.slice(), m: g.m || '' }, i));
+  return li;
 }
-function saveFilters(rules, msg) {
-  $('fAdd').disabled = true;
-  call('rss_api_filters', [rules], function (d) {
-    $('fAdd').disabled = false;
-    setSites(d); renderRules(); toast(msg);
-  }, function () { $('fAdd').disabled = false; });
+/** 編集の欄：名前・適用先（チップ。× で外す、選んで足す）・キーワード。保存／グループ削除（新しいグループは「やめる」）。 */
+function groupEditor(d, i) {
+  var box = el('div', 'ge');
+  var name = el('input', 'gn'); name.placeholder = 'グループの名前（例：車・お金）'; name.value = d.n; name.maxLength = 40;
+  box.appendChild(el('label', '', '名前')); box.appendChild(name);
+  box.appendChild(el('label', '', '適用先（複数可）'));
+  var chips = el('div', 'chips'), add = el('select', 'gadd');
+  box.appendChild(chips); box.appendChild(add);
+  function drawScopes() {
+    chips.textContent = '';
+    if (!d.s.length) chips.appendChild(el('span', 'none', 'まだありません（下から選ぶ）'));
+    d.s.forEach(function (s) {
+      var c = el('span', 'sc', scopeLabel(s)), x = el('button', 'x', '×');
+      x.setAttribute('aria-label', scopeLabel(s) + ' を外す');
+      x.onclick = function () { d.s = d.s.filter(function (y) { return y !== s; }); drawScopes(); };
+      c.appendChild(x); chips.appendChild(c);
+    });
+    add.textContent = '';
+    var first = el('option', '', '＋ 適用先を足す'); first.value = ''; add.appendChild(first);
+    scopeOptions().forEach(function (o) {
+      if (d.s.indexOf(o[0]) >= 0) return;
+      var op = el('option', '', o[1]); op.value = o[0]; add.appendChild(op);
+    });
+    add.value = '';
+  }
+  add.onchange = function () { if (add.value) { d.s.push(add.value); drawScopes(); } };
+  drawScopes();
+  box.appendChild(el('label', '', 'キーワード（「、」や改行で区切る）'));
+  var ta = el('textarea', 'w');
+  ta.value = d.w.join('、');
+  ta.rows = Math.min(8, Math.max(3, Math.ceil(ta.value.length / 22)));
+  box.appendChild(ta);
+  var ops = el('div', 'ops');
+  var del = el('button', '', i < 0 ? 'やめる' : 'グループ削除'), save = el('button', 'primary', '保存');
+  del.onclick = function () {
+    if (i < 0) { editing = null; S.newDraft = null; renderGroups(); return; }
+    if (!confirm('グループ「' + d.n + '」（' + S.groups[i].w.length + '語）を削除しますか？')) return;
+    var gs = copyGroups(); gs.splice(i, 1);
+    saveGroups(gs, 'グループ「' + d.n + '」を削除しました');
+  };
+  save.onclick = function () {
+    var words = splitWords(ta.value), n = name.value.trim();
+    if (!n) { toast('名前を入れてください'); name.focus(); return; }
+    if (!d.s.length) { toast('適用先を1つ以上選んでください'); return; }
+    var g = { n: n, s: d.s.slice(), w: words, m: d.m || '' }, gs = copyGroups();
+    if (i < 0) gs.push(g); else gs[i] = g;
+    saveGroups(gs, 'グループ「' + n + '」を保存しました（' + words.length + '語）');
+  };
+  ops.appendChild(del); ops.appendChild(save);
+  box.appendChild(ops);
+  if (i < 0) setTimeout(function () { name.focus(); }, 0);
+  return box;
 }
+function saveGroups(groups, msg) {
+  var btns = document.querySelectorAll('#vSettings button');
+  for (var k = 0; k < btns.length; k++) btns[k].disabled = true;
+  var done = function () { for (var k = 0; k < btns.length; k++) btns[k].disabled = false; };
+  call('rss_api_filters', [groups], function (d) {
+    done();
+    setSites(d);
+    editing = null; S.newDraft = null;
+    fillQuick(); renderGroups(); toast(msg);
+  }, done);
+}
+/** 「グループに追加」：選んだグループにキーワードを足す（入っているものは足さない）。新しいグループなら編集の欄を開く。 */
 $('fAdd').onclick = function () {
-  var s = $('fScope').value, words = splitWords($('fWord').value);
+  var v = $('fGroup').value, words = splitWords($('fWord').value);
   if (!words.length) { $('fWord').focus(); return; }
-  var add = words.filter(function (w) { return !S.filters.some(function (r) { return r.s === s && norm(r.w) === norm(w); }); });
+  if (v === 'new') {
+    S.newDraft = newDraft(words); editing = -1;
+    $('fWord').value = '';
+    renderGroups();
+    return;
+  }
+  var i = Number(v), g = S.groups[i];
+  if (!g) return;
+  var add = words.filter(function (w) { return !g.w.some(function (x) { return norm(x) === norm(w); }); });
   if (!add.length) { toast('どれももう入っています'); return; }
   $('fWord').value = '';
-  var have = S.filters.filter(function (r) { return r.s === s; }).map(function (r) { return r.w; });
-  saveFilters(replaceScope(s, have.concat(add)), scopeLabel(s) + ' に ' + add.length + '件追加しました' + (add.length < words.length ? '（' + (words.length - add.length) + '件は入っていた）' : ''));
+  var gs = copyGroups(); gs[i].w = gs[i].w.concat(add);
+  saveGroups(gs, '「' + g.n + '」に ' + add.length + '語追加しました' + (add.length < words.length ? '（' + (words.length - add.length) + '語は入っていた）' : ''));
 };
 $('fWord').onkeydown = function (e) { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('fAdd').click(); };   // Ctrl+Enter で追加
+$('fNew').onclick = function () { S.newDraft = newDraft(); editing = -1; renderGroups(); };
 $('bSettings').onclick = function () { go({ v: 'settings' }); };
 $('bSetBack').onclick = back;
 
@@ -815,6 +920,7 @@ document.addEventListener('keydown', function (e) {
   else if (S.view === 'detail' && (k === 'j' || k === 'ArrowRight')) $('dNext').click();
   else if (S.view === 'detail' && (k === 'k' || k === 'ArrowLeft')) prevItem();
   else if (S.view === 'list' && (k === 'j' || k === 'k')) openFromList(k === 'j' ? 1 : 0);
+  else if ((S.view === 'list' || (wide() && S.view === 'detail')) && k === '/') { e.preventDefault(); setTools(true); $('lSearch').focus(); }
   else if (S.view === 'detail' && k === 'v' && S.cur && S.cur.l) window.open(S.cur.l, '_blank', 'noopener');
 });
 

@@ -39,6 +39,14 @@ ul.list { list-style: none; margin: 0; padding: 0; }
   border: none; background: none; color: var(--fg); border-radius: 10px; }
 .bar button.back:active, .bar button.back:hover { background: var(--card); }
 .tools { display: flex; gap: 8px; padding: 0 10px 8px; align-items: center; flex-wrap: wrap; }
+/* 一覧の上の検索・切り替え：普段は畳み、「⋯」で下にせり出す。ふだんと違う表示（検索中・すべて・フィルター OFF）なら「⋯」に印 */
+.drawer { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .18s ease; }
+.drawer.open { grid-template-rows: 1fr; }
+.drawer > .in { overflow: hidden; min-height: 0; visibility: hidden; transition: visibility 0s .18s; }
+.drawer.open > .in { visibility: visible; transition: none; }
+.bar button.more-tools { font-size: 20px; line-height: 1; padding: 6px 12px 10px; position: relative; }
+.bar button.more-tools[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.bar button.more-tools.dot::after { content: ''; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: #e0a000; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { border: none; border-radius: 0; padding: 5px 12px; font-size: 14px; background: var(--card); }
 .seg button + button { border-left: 1px solid var(--line); }
@@ -56,9 +64,25 @@ ul.list { list-style: none; margin: 0; padding: 0; }
   background: var(--card); color: var(--fg); min-width: 0; width: 100%; resize: vertical; }
 .settings .add textarea { flex: 1 1 200px; width: auto; }
 .settings .err { font-size: 13px; color: var(--err); white-space: pre-line; }
-.rule { padding: 10px 2px; border-bottom: 1px solid var(--line); }
-.rule .s { font-size: 13px; color: var(--sub); margin-bottom: 4px; }
-.rule .ops { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.settings .ghead { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; }
+.group { border-bottom: 1px solid var(--line); }
+.group .gh { padding: 10px 2px; cursor: pointer; }
+.group .gh b { font-size: 15px; }
+.group .gc { font-size: 12px; color: var(--sub); margin-left: 8px; }
+.group .gs { font-size: 13px; color: var(--accent); }
+.group .gw { font-size: 13px; color: var(--sub); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.group.open { background: var(--card); border-radius: 8px; padding: 0 10px; margin: 6px -10px; }
+.group .ge { padding: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.group .ge label { font-size: 12px; color: var(--sub); margin-top: 4px; }
+.group .ge input, .group .ge select { font: inherit; font-size: 15px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); color: var(--fg); min-width: 0; }
+.group .ge textarea { background: var(--bg); }
+.group .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.group .chips .none { font-size: 13px; color: var(--sub); }
+.group .sc { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; border: 1px solid var(--accent); color: var(--accent);
+  border-radius: 14px; padding: 1px 2px 1px 10px; }
+.group .sc .x { border: none; background: none; color: inherit; padding: 0 8px; font-size: 16px; line-height: 1.4; }
+.group .ops { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .item:hover, .site:hover { background: var(--card); }
 .banner { background: var(--banner); padding: 9px 14px; cursor: pointer; font-size: 14px; }
 .foot { padding: 18px 14px 40px; text-align: center; }
