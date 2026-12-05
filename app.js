@@ -535,22 +535,106 @@ function openDetail(id) {
   if (wide()) { keepY('list', renderList); showCur(); }
   loadBody(it, s);
 }
-function loadBody(it, s) {
-  if (!it.l || (s && s.noFetch)) { $('dNote').textContent = s && s.noFetch ? 'このサイトは本文を取りに行きません（RSS の要約）' : ''; return; }
-  if (S.pages[it.l] !== undefined) { putBody(it, S.pages[it.l]); return; }
-  $('dNote').textContent = '本文を取得中…';
-  call('rss_api_page', [it.l], function (r) {
-    var html = null;
+/** 記事のページを取って本文を取り出す。S.pages（URL → {html, chars, next} か null）に覚える。first は記事の1ページ目の URL。 */
+function fetchPage(url, first, done) {
+  if (S.pages[url] !== undefined) { done(S.pages[url]); return; }
+  call('rss_api_page', [url], function (r) {
+    var pg = null;
     if (r && r.html) {
-      try { var e = rssExtract(r.html, r.url || it.l, document); if (e && e.chars > String(it.s || '').replace(/\s+/g, '').length) html = e.node.innerHTML; } catch (x) {}
+      try {
+        var e = rssExtract(r.html, r.url || url, document, first, r.next);
+        if (e) pg = { html: e.node.innerHTML, chars: e.chars, next: e.next };
+      } catch (x) {}
     }
-    S.pages[it.l] = html;
-    if (S.cur === it) putBody(it, html, r && r.err);
-  }, function () { if (S.cur === it) $('dNote').textContent = '本文を取れませんでした（RSS の要約）'; });
+    S.pages[url] = pg;
+    done(pg, r && r.err);
+  }, function (msg) { done(null, msg || 'エラー'); });
 }
-function putBody(it, html, err) {
-  if (html) { $('dBody').innerHTML = html; $('dNote').textContent = ''; }
+function loadBody(it, s) {
+  S.more = null; renderMore();
+  if (!it.l || (s && s.noFetch)) { $('dNote').textContent = s && s.noFetch ? 'このサイトは本文を取りに行きません（RSS の要約）' : ''; return; }
+  var cached = S.pages[it.l] !== undefined;
+  if (!cached) $('dNote').textContent = '本文を取得中…';
+  fetchPage(it.l, it.l, function (pg, err) {
+    if (S.cur !== it) return;
+    if (err && !pg && !cached) { $('dNote').textContent = '本文を取れませんでした（RSS の要約）'; return; }
+    // 要約より短く取れたときは要約のまま（取り出しの失敗とみなす）
+    putBody(it, pg && pg.chars > String(it.s || '').replace(/\s+/g, '').length ? pg : null, err);
+  });
+}
+function putBody(it, pg, err) {
+  if (pg) { $('dBody').innerHTML = pg.html; $('dNote').textContent = ''; if (pg.next) startMore(it, pg); }
   else $('dNote').textContent = '本文を取り出せませんでした（RSS の要約）' + (err ? '：' + err : '');
+}
+
+// ---------- 複数ページの記事 ----------
+// 次のページは1つ先だけを裏で取っておき（全部を一度に取ると待たせる）、本文の終わりまで読んだら（下の「続き」が見えたら・
+// 押したら）区切りを付けて足し、その次を取りに行く。10ページまで。
+// 本文が取れないページ（300字未満：クッキーの案内・著者紹介など、または前のページと同じ）は足さず、「続きはサイトで」にする。
+var MORE_MAX = 10, MORE_MIN_CHARS = 300;
+function plainText(html) { var d = document.createElement('div'); d.innerHTML = html; return d.textContent.replace(/\s+/g, ''); }
+function startMore(it, pg) {
+  S.more = { it: it, first: it.l, n: 1, seen: {}, next: pg.next, ready: null, busy: false, want: false, failed: '', site: '',
+             firstHtml: pg.html, texts: [plainText(pg.html)] };
+  S.more.seen[it.l] = true;
+  renderMore();
+  prefetchMore();
+}
+function prefetchMore() {
+  var m = S.more;
+  if (!m || !m.next || m.busy || m.ready) return;
+  if (m.n >= MORE_MAX || m.seen[m.next]) { m.next = ''; renderMore(); return; }
+  var url = m.next;
+  m.busy = true; m.failed = '';
+  fetchPage(url, m.first, function (pg, err) {
+    if (S.more !== m) return;   // 別の記事を開いた
+    m.busy = false;
+    if (!pg) { m.failed = err || '本文を取り出せませんでした'; delete S.pages[url]; renderMore(); return; }
+    var t = plainText(pg.html);
+    if (pg.chars < MORE_MIN_CHARS || m.texts.indexOf(t) >= 0) { m.next = ''; m.site = url; renderMore(); return; }
+    m.ready = { url: url, pg: pg, text: t };
+    if (m.want) appendMore(); else renderMore();
+  });
+}
+function appendMore() {
+  var m = S.more;
+  if (!m) return;
+  if (!m.ready) { m.want = true; if (!m.busy && m.failed) { prefetchMore(); } renderMore(); return; }
+  var r = m.ready;
+  m.ready = null; m.want = false; m.n++; m.seen[r.url] = true;
+  $('dBody').appendChild(el('div', 'pagesep', '― ' + m.n + 'ページ目 ―'));
+  var box = document.createElement('div');
+  box.innerHTML = r.pg.html;
+  // 2ページ目以降の頭に1ページ目と同じもの（題名・日付・書き手など）があれば削る
+  var p1 = document.createElement('div'), k = 0;
+  p1.innerHTML = m.firstHtml;
+  var same = function (a, b) { return a.textContent.replace(/\s+/g, '') === b.textContent.replace(/\s+/g, ''); };
+  while (box.firstElementChild && p1.children[k] && same(box.firstElementChild, p1.children[k])) { box.removeChild(box.firstElementChild); k++; }
+  m.texts.push(r.text);
+  $('dBody').appendChild(box);
+  m.next = r.pg.next && !m.seen[r.pg.next] ? r.pg.next : '';
+  renderMore();
+  prefetchMore();
+}
+function renderMore() {
+  var b = $('dMore'), m = S.more;
+  if (!m || !(m.next || m.ready || m.site)) { b.classList.add('hidden'); b.textContent = ''; return; }
+  b.classList.remove('hidden');
+  var p = (m.n + 1) + 'ページ目';
+  b.textContent = m.site ? '続きはサイトで（' + p + '）' : m.failed ? p + 'を取れませんでした（押すともう一度）' : m.want ? p + 'を読み込み中…' : '続き（' + p + '）';
+}
+$('dMore').onclick = function () {
+  var m = S.more;
+  if (!m) return;
+  if (m.site) window.open(m.site, '_blank', 'noopener');
+  else if (m.failed && !m.busy) { m.want = true; prefetchMore(); renderMore(); }
+  else appendMore();
+};
+// 「続き」が画面に入ったら（本文の終わりまで読んだら）足す
+if (window.IntersectionObserver) {
+  new IntersectionObserver(function (es) {
+    es.forEach(function (e) { var m = S.more; if (e.isIntersecting && m && !m.failed && !m.site && S.view === 'detail') appendMore(); });
+  }, { rootMargin: '0px 0px 300px 0px' }).observe($('dMore'));
 }
 $('bDetailBack').onclick = $('dList').onclick = back;
 $('dNext').onclick = function () {

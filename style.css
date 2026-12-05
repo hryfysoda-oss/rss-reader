@@ -115,3 +115,6 @@ body.wide:not(.panel) #rzDetail { display: none; }
 body.dragging { cursor: col-resize; user-select: none; }
 /* パネルを開いている間も、一覧の上の操作（既読→次・検索・切り替え）と下のボタンはパネルに隠れないよう左に寄せる */
 body.wide.panel #vList header.bar, body.wide.panel #vList .foot, body.wide.panel #vList .banner { padding-right: min(var(--wD, 50vw), 100vw - var(--wS, 280px) - 160px); }
+/* 複数ページの記事：ページの区切りと「続き」 */
+.detail .pagesep { margin: 26px 0 14px; text-align: center; color: var(--sub); font-size: 13px; }
+.detail .more { display: block; width: 100%; margin: 18px 0 4px; padding: 12px; font-size: 15px; }

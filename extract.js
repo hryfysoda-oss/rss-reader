@@ -125,10 +125,47 @@ function rssPrune(root) {
 }
 
 /**
- * html：ページの HTML、url：そのページの URL、doc：組み立てに使う document（画面では document）。
- * 戻り値 {node: 組み直した div, chars: 本文の文字数, how: 'site' | 'guess'} または null。
+ * 記事が複数ページに分かれているときの、次のページの URL（無ければ ''）。
+ * 候補：サーバーが拾った <link rel="next">（hint）・<a rel="next">・「次へ」「次のページ」などの文字のリンク。
+ * 同じ記事の続きだけを選ぶ：同じホストで、1ページ目（first）と同じパスで ? だけ違う（?page=2）か、1ページ目のパス
+ * （拡張子を除く）で始まる（news050.html → news050_2.html、/article/123/ → /article/123/2/）。「次の記事」は選ばない。
  */
-function rssExtract(html, url, doc) {
+var RSS_NEXT_TEXT = /^(次へ|次ページ|次のページ|次のページへ|次ページへ|次のページを読む|続きを読む|next|nextpage)[>›»→＞]*$/i;
+function rssNextPage(src, url, first, hint) {
+  var f;
+  try { f = new URL(first || url); } catch (e) { return ''; }
+  var stem = f.pathname.replace(/\.[a-z0-9]+$/i, '').replace(/\/$/, '');
+  var cands = [];
+  if (hint) cands.push(hint);
+  var rel = src.querySelectorAll('a[rel~="next"][href], link[rel~="next"][href]');
+  for (var i = 0; i < rel.length; i++) cands.push(rel[i].getAttribute('href'));
+  var as = src.querySelectorAll('a[href]');
+  for (var j = 0; j < as.length; j++) {
+    var t = as[j].textContent.replace(/\s+/g, '').replace(/^[<‹«←＜]+|[>›»→＞]+$/g, '');
+    if (RSS_NEXT_TEXT.test(t)) cands.push(as[j].getAttribute('href'));
+  }
+  var here = String(url).replace(/#.*$/, '');
+  for (var k = 0; k < cands.length; k++) {
+    var u = rssAbs(cands[k], url);
+    if (!u) continue;
+    var n = new URL(u);
+    n.hash = '';
+    if (n.href === here || n.href === f.href.replace(/#.*$/, '') || n.hostname !== f.hostname) continue;
+    var samePath = n.pathname === f.pathname && n.search !== f.search;
+    // 1ページ目のパスの後ろがページ番号だけ（_2.html・-2・/2/・/page/2）。/news/123 → /news/1234（別の記事）は選ばない
+    var under = stem.length > 1 && n.pathname.indexOf(stem) === 0 &&
+      /^(?:[_\-\/]|\/page\/?|\/p)\d{1,3}(?:\.[a-z0-9]+)?\/?$/i.test(n.pathname.slice(stem.length));
+    if (samePath || under) return n.href;
+  }
+  return '';
+}
+
+/**
+ * html：ページの HTML、url：そのページの URL、doc：組み立てに使う document（画面では document）。
+ * first：記事の1ページ目の URL（2ページ目以降を読むとき）、hint：サーバーが拾った <link rel="next">。
+ * 戻り値 {node: 組み直した div, chars: 本文の文字数, how: 'site' | 'guess', next: 次のページの URL か ''} または null。
+ */
+function rssExtract(html, url, doc, first, hint) {
   doc = doc || document;
   var src = new DOMParser().parseFromString(html, 'text/html');
   var baseEl = src.querySelector('base[href]');
@@ -154,5 +191,7 @@ function rssExtract(html, url, doc) {
   rssClean(pick, out, base, doc);
   rssPrune(out);
   var chars = out.textContent.replace(/\s+/g, '').length;
-  return chars >= 80 ? { node: out, chars: chars, how: how } : null;
+  var next = '';
+  try { next = rssNextPage(src, url, first, hint); } catch (e) {}
+  return chars >= 80 ? { node: out, chars: chars, how: how, next: next } : null;
 }
