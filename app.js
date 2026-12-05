@@ -327,7 +327,7 @@ function mergeFresh(key, fresh, at, open) {
   c.items.forEach(function (it) { byId[it.id] = it; });
   fresh.forEach(function (f) {
     var o = byId[f.id];
-    if (o) o.r = f.r;
+    if (o) { o.r = f.r; if (f.s === undefined) f.s = o.s; }   // 全件では既読の要約を送ってこないので、持っている要約を残す
     else if (!f.r) added++;
   });
   if (!open) { c.items = fresh; c.pending = null; c.loadedAt = at; }
@@ -527,7 +527,7 @@ function openDetail(id) {
   $('dTitle').href = it.l; $('dOpen').href = it.l;
   $('dMeta').textContent = fmtTime(it.d);
   var body = $('dBody'); body.textContent = '';
-  it.s.split('\n').forEach(function (p) { if (p.trim()) body.appendChild(el('p', '', p)); });
+  String(it.s || '').split('\n').forEach(function (p) { if (p.trim()) body.appendChild(el('p', '', p)); });
   $('dNote').textContent = '';
   if (!it.r) { it.r = Date.now(); markRead([it.id]); }
   show('detail');
@@ -542,7 +542,7 @@ function loadBody(it, s) {
   call('rss_api_page', [it.l], function (r) {
     var html = null;
     if (r && r.html) {
-      try { var e = rssExtract(r.html, r.url || it.l, document); if (e && e.chars > it.s.replace(/\s+/g, '').length) html = e.node.innerHTML; } catch (x) {}
+      try { var e = rssExtract(r.html, r.url || it.l, document); if (e && e.chars > String(it.s || '').replace(/\s+/g, '').length) html = e.node.innerHTML; } catch (x) {}
     }
     S.pages[it.l] = html;
     if (S.cur === it) putBody(it, html, r && r.err);
