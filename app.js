@@ -11,6 +11,10 @@ var S = {
   groups: [],         // フィルターのグループ [{n 名前, s [適用先], w [キーワード], m メモ}]（設定画面で直す）
   mode: (function () { try { return localStorage.getItem('rssMode') === 'all' ? 'all' : 'unread'; } catch (e) { return 'unread'; } })(),
   filterOn: (function () { try { return localStorage.getItem('rssFilter') !== 'off'; } catch (e) { return true; } })(),  // 端末ごとに覚える
+  sub: { g: null },   // 開いている一覧の上の段（Yahoo 地域の地方。サイト一覧の地方の行から開いたとき）
+  chip: null,         // 一覧の上のチップで選んだ分類（提供元・県・カテゴリー。開き直すと外す）
+  chipsAll: false,    // チップを全部出すか（多いときは上位だけ）
+  providers: {},      // 提供元 → 都道府県（サーバーの providers シート）
   cur: null,          // 開いている記事
   scroll: { sites: 0, list: 0 },
   pages: {},          // 本文のキャッシュ（URL → 組み直した HTML）
@@ -39,8 +43,9 @@ var API = {
   rss_api_changes: function (since) { return apiGet('changes', { since: since }); },
   rss_api_items: function (key) { return apiGet('items', { key: key }); },
   rss_api_page: function (url) { return apiGet('page', { url: url }); },
-  rss_api_mark: function (ids, read, feed, upto) { return apiPost('mark', { ids: ids, read: read !== false, feed: feed, upto: upto }); },
+  rss_api_mark: function (ids, read, feed, upto, sub) { return apiPost('mark', { ids: ids, read: read !== false, feed: feed, upto: upto, sub: sub || null }); },
   rss_api_filters: function (groups) { return apiPost('filters', { groups: groups }); },
+  rss_api_providers: function (set) { return apiPost('providers', { set: set }); },
   rss_api_refresh: function () { return apiPost('refresh'); }
 };
 function call(fn, args, ok, ng) {
@@ -89,15 +94,57 @@ function mutedBy(title, f) {
 }
 // サイトの未読の数・一番新しい未読（フィルター ON なら隠すものを除いた数、OFF なら全部）
 function cnt(s) { return S.filterOn ? s.unread : (s.unreadAll || 0); }
-/** 読んでいるサイトの数を、手元の記事から数え直す（既読の送信が届く前でも合うように）。 */
+
+// サブ分類（判定は subcat.js。サーバーと同じファイル）。分け方（rule）はサーバーがサイトに付けて送る（s.sub）。
+// Yahoo 地域（k=pref）は、サイト一覧に地方の行（s.subs）を出し、一覧のチップは県。ほかはチップで提供元・カテゴリー。
+var subMemo = new WeakMap(), subVer = '';
+function subOf(it, f) {
+  if (!f || !f.sub) return null;
+  var m = subMemo.get(it);
+  if (m === undefined) { m = rssSubOf(it.t, it.l, f.sub, S.providers); subMemo.set(it, m); }
+  return m;
+}
+function isPref(f) { return !!(f && f.sub && f.sub.k === 'pref'); }
+/** チップの値：Yahoo 地域をサイトごと開いたときは地方、地方から開いたときは県、ほかは分類。 */
+function chipKey(it, f) {
+  var sb = subOf(it, f);
+  if (!sb) return null;
+  return isPref(f) && !S.sub.g ? sb.g : sb.c;
+}
+/** 開いている地方の記事か（地方から開いていなければ全部）。 */
+function inBase(it, f) {
+  if (!S.sub.g || !isPref(f)) return true;
+  var sb = subOf(it, f);
+  return !!sb && sb.g === S.sub.g;
+}
+/** 今の一覧（地方・チップ）に入る記事か。 */
+function inView(it, f) { return inBase(it, f) && (!S.chip || chipKey(it, f) === S.chip); }
+/** 今の一覧の絞り込みをサーバーに伝える形（{g 地方, c 県・分類}。絞っていなければ null）。 */
+function viewSpec(f) {
+  if (!f || !f.sub) return null;
+  var g = isPref(f) ? (S.sub.g || S.chip || '') : '', c = isPref(f) ? (S.sub.g && S.chip ? S.chip : '') : (S.chip || '');
+  return g || c ? { g: g, c: c } : null;
+}
+/** 読んでいるサイトの数を、手元の記事から数え直す（既読の送信が届く前でも合うように）。地方ごとの数も。 */
 function syncCounts(s) {
   if (!s) return;
-  s.unreadAll = S.items.filter(function (it) { return !it.r; }).length;
-  s.unread = S.items.filter(function (it) { return !it.r && !mutedBy(it.t, s); }).length;
+  var subs = s.subs && isPref(s) ? {} : null;
+  s.unreadAll = 0; s.unread = 0;
+  S.items.forEach(function (it) {
+    if (it.r) return;
+    var m = mutedBy(it.t, s);
+    s.unreadAll++; if (!m) s.unread++;
+    if (!subs) return;
+    var g = subOf(it, s).g, x = subs[g] = subs[g] || { g: g, unread: 0, unreadAll: 0, latest: 0, latestAll: 0 };
+    x.unreadAll++; x.latestAll = Math.max(x.latestAll, it.a || 0);
+    if (!m) { x.unread++; x.latest = Math.max(x.latest, it.a || 0); }
+  });
+  if (subs) s.subs = rssGroupOrder().filter(function (g) { return subs[g]; }).map(function (g) { return subs[g]; });
 }
+/** 今の一覧（地方・チップ）の未読の数。 */
 function unreadCount() {
   var f = site(S.key);
-  return S.items.filter(function (it) { return !it.r && (!S.filterOn || !mutedBy(it.t, f)); }).length;
+  return S.items.filter(function (it) { return !it.r && inView(it, f) && (!S.filterOn || !mutedBy(it.t, f)); }).length;
 }
 
 // ---------- 画面の切り替え（戻るボタン・Android の戻るに合わせる） ----------
@@ -180,7 +227,7 @@ function route(st) {
   st = st || { v: 'sites' };
   // サイト一覧から入るときは開き直す（キャッシュから出し、要れば裏で取り直す）。記事・設定から戻るときは位置を保つ
   if (st.v === 'list') {
-    if (S.key !== st.k || S.view === 'sites') openList(st.k);
+    if (S.key !== st.k || S.view === 'sites' || (st.g || null) !== S.sub.g) openList(st.k, st.g);
     else { var from = S.view; renderList(); show('list'); if (from === 'detail') showCur(); }
   }
   else if (st.v === 'detail' && S.key === st.k) openDetail(st.id);
@@ -215,13 +262,31 @@ function setSites(d) {
   if (!d || !d.feeds) return;
   S.sites = d.feeds; S.fetchedAt = d.fetchedAt; S.filters = d.filters || []; S.filterErrors = d.filterErrors || [];
   S.groups = d.filterGroups || groupsFromRules(S.filters);
+  S.providers = d.providers || {}; S.providerErrors = d.providerErrors || [];
+  // マスター・分け方が変わったら分類を作り直す
+  var ver = JSON.stringify([S.providers, S.sites.map(function (s) { return s.sub || 0; })]);
+  if (ver !== subVer) { subVer = ver; subMemo = new WeakMap(); }
   pruneUnsent();
-  S.sites.forEach(function (s) {   // 「既読→次」の後、それより新しい記事が無いサイトは、既読が届く前の数を出さない
-    var uf = unsentFeed[s.key];
-    if (uf && (s.latestAll || 0) <= uf.upto) { s.unread = 0; s.unreadAll = 0; }
+  // 「既読→次」の後、それより新しい記事が無いサイト（地方）は、既読が届く前の数を出さない
+  S.sites.forEach(function (s) {
+    (unsentFeed[s.key] || []).forEach(function (uf) {
+      if (!uf.spec) {
+        if ((s.latestAll || 0) <= uf.upto) { s.unread = 0; s.unreadAll = 0; (s.subs || []).forEach(function (x) { x.unread = 0; x.unreadAll = 0; }); }
+        return;
+      }
+      if (!uf.spec.g || uf.spec.c) return;   // 県・分類だけの既読は数が分からないので、届くまで待つ
+      (s.subs || []).forEach(function (x) {
+        if (x.g !== uf.spec.g || (x.latestAll || 0) > uf.upto) return;
+        s.unread = Math.max(0, s.unread - x.unread); s.unreadAll = Math.max(0, s.unreadAll - x.unreadAll);
+        x.unread = 0; x.unreadAll = 0;
+      });
+    });
   });
   if (d.version) $('appVer').textContent = '画面 ' + RSS_WEB_VERSION + '／サーバー ' + d.version;
 }
+// 地方の行を畳んだサイト（端末ごとに覚える）
+var subClosed = (function () { try { return JSON.parse(localStorage.getItem('rssSubClosed') || '{}'); } catch (e) { return {}; } })();
+function subCnt(x) { return S.filterOn ? x.unread : (x.unreadAll || 0); }
 function renderSites() {
   var box = $('sBody'), total = 0, folder = null;
   box.textContent = '';
@@ -229,13 +294,35 @@ function renderSites() {
   S.sites.forEach(function (s) {
     total += cnt(s);
     if (s.folder !== folder) { folder = s.folder; if (folder) ul.appendChild(el('li', 'folder', folder)); }
-    var li = el('li', 'site' + (cnt(s) ? '' : ' zero') + (s.key === S.key && S.view !== 'sites' ? ' sel' : ''));
+    var open = S.key === s.key && S.view !== 'sites';
+    var li = el('li', 'site' + (cnt(s) ? '' : ' zero') + (open && !S.sub.g ? ' sel' : ''));
     var name = el('span', 'name', s.title);
     if (s.err) { name.appendChild(document.createElement('br')); name.appendChild(el('span', 'err', '⚠ ' + s.err)); }
     li.appendChild(name);
+    // 地方の行（Yahoo 地域）：未読のある地方だけ。▾／▸ で畳む
+    var subs = isPref(s) ? (s.subs || []).filter(function (x) { return subCnt(x) > 0 || (open && S.sub.g === x.g); }) : [];
+    if (subs.length) {
+      var tg = el('button', 'tog', subClosed[s.key] ? '▸' : '▾');
+      tg.title = subClosed[s.key] ? '地方ごとの行を出す' : '地方ごとの行を畳む';
+      tg.onclick = function (e) {
+        e.stopPropagation();
+        if (subClosed[s.key]) delete subClosed[s.key]; else subClosed[s.key] = 1;
+        try { localStorage.setItem('rssSubClosed', JSON.stringify(subClosed)); } catch (x) {}
+        keepY('sites', renderSites);
+      };
+      li.appendChild(tg);
+    }
     li.appendChild(el('span', 'count', String(cnt(s))));
     li.onclick = function () { go({ v: 'list', k: s.key }, wide() && S.view !== 'sites'); };   // 3列で別のサイトへ移るときは履歴を積まない（Esc でサイト一覧へ）
     ul.appendChild(li);
+    if (subClosed[s.key]) return;
+    subs.forEach(function (x) {
+      var c = el('li', 'site subsite' + (subCnt(x) ? '' : ' zero') + (open && S.sub.g === x.g ? ' sel' : ''));
+      c.appendChild(el('span', 'name', x.g));
+      c.appendChild(el('span', 'count', String(subCnt(x))));
+      c.onclick = function () { go({ v: 'list', k: s.key, g: x.g }, wide() && S.view !== 'sites'); };
+      ul.appendChild(c);
+    });
   });
   box.appendChild(ul);
   $('sTotal').textContent = total ? '未読 ' + total : '未読なし';
@@ -269,7 +356,7 @@ function saveCache() {
         return { id: it.id, t: it.t, l: it.l, d: it.d, s: String(it.s || '').slice(0, 150), r: it.r, a: it.a };
       }) };
     });
-    var sites = { feeds: S.sites, fetchedAt: S.fetchedAt, filters: S.filters, filterGroups: S.groups };
+    var sites = { feeds: S.sites, fetchedAt: S.fetchedAt, filters: S.filters, filterGroups: S.groups, providers: S.providers };
     try { localStorage.setItem(STORE_KEY, JSON.stringify({ savedAt: Date.now(), sites: sites, cache: full, syncAt: S.syncAt, fullAt: S.fullAt })); return; } catch (e) {}
     try { localStorage.setItem(STORE_KEY, JSON.stringify({ savedAt: Date.now(), sites: sites, cache: slim })); return; } catch (e) {}
     try { localStorage.removeItem(STORE_KEY); } catch (e) {}
@@ -288,16 +375,16 @@ function restoreCache() {
   } catch (e) {}
 }
 
-// 送った既読（id → {at, done}）と「既読→次」（サイト → {upto, at, done}）。届く前と、届いてから5分は、取り直した中身より
-// 手元を優先する（既読を送る前に読み始めた全件読み・取り直しの応答が、届いた後に来ても既読が戻らないように）。
+// 送った既読（id → {at, done}）と「既読→次」（サイト → [{upto, at, done, spec}]。spec は地方・チップで絞っていたときの
+// {g, c}）。届く前と、届いてから5分は、取り直した中身より手元を優先する（既読を送る前に読み始めた全件読み・取り直しの応答が、
+// 届いた後に来ても既読が戻らないように）。
 var unsent = {}, unsentFeed = {}, MARK_HOLD = 5 * 60 * 1000;
-function markRead(ids, feed, upto) {
+function markRead(ids, feed, upto, spec) {
   if (!ids.length && !feed) return;
-  var now = Date.now(), e = { at: now, done: 0 };
+  var now = Date.now(), e = { at: now, done: 0 }, fe = null;
   ids.forEach(function (id) { unsent[id] = e; });
-  if (feed) unsentFeed[feed] = { upto: upto, at: now, done: 0 };
-  var fe = feed ? unsentFeed[feed] : null;
-  call('rss_api_mark', feed ? [ids, true, feed, upto] : [ids, true], function () {
+  if (feed) { fe = { upto: upto, at: now, done: 0, spec: spec || null }; (unsentFeed[feed] = unsentFeed[feed] || []).push(fe); }
+  call('rss_api_mark', feed ? [ids, true, feed, upto, spec || null] : [ids, true], function () {
     var t = Date.now(); e.done = t; if (fe) fe.done = t;
   });
   saveCache();
@@ -305,16 +392,22 @@ function markRead(ids, feed, upto) {
 function pruneUnsent() {
   var now = Date.now(), old = function (e) { return e.done && now - e.done > MARK_HOLD; };
   Object.keys(unsent).forEach(function (id) { if (old(unsent[id])) delete unsent[id]; });
-  Object.keys(unsentFeed).forEach(function (k) { if (old(unsentFeed[k])) delete unsentFeed[k]; });
+  Object.keys(unsentFeed).forEach(function (k) {
+    unsentFeed[k] = unsentFeed[k].filter(function (e) { return !old(e); });
+    if (!unsentFeed[k].length) delete unsentFeed[k];
+  });
 }
 /** 手元で既読にした分を、サーバーから来た記事に重ねる。 */
 function localReads(key, list) {
   pruneUnsent();
-  var uf = unsentFeed[key];
+  var ufs = unsentFeed[key] || [], s = site(key);
   list.forEach(function (f) {
     if (f.r) return;
-    if (unsent[f.id]) f.r = unsent[f.id].at;
-    else if (uf && (f.a || 0) <= uf.upto) f.r = uf.at;
+    if (unsent[f.id]) { f.r = unsent[f.id].at; return; }
+    for (var i = 0; i < ufs.length; i++) {
+      var uf = ufs[i];
+      if ((f.a || 0) <= uf.upto && (!uf.spec || rssSubMatch(subOf(f, s), uf.spec))) { f.r = uf.at; return; }
+    }
   });
   return list;
 }
@@ -377,9 +470,10 @@ function showBanner(on) {
   $('lBanner').textContent = '新しい記事があります（タップで入れる）';
   $('lBanner').classList.toggle('hidden', !on);
 }
-function openList(key) {
+function openList(key, g) {
   var s = site(key), c = S.cache[key];
   S.key = key; S.scroll.list = 0;
+  S.sub = { g: g && isPref(s) ? g : null }; S.chip = null; S.chipsAll = false;
   $('lTitle').textContent = s ? s.title : '';
   $('lSearch').value = '';
   setTools(false);
@@ -437,20 +531,64 @@ function applyPending() {
 }
 /** 表示の切り替え（未読・既読・すべて）と検索に合う記事。非表示のものは数えて返す。 */
 function listItems() {
-  var q = norm($('lSearch').value.trim()), f = site(S.key), muted = 0;
+  var q = norm($('lSearch').value.trim()), f = site(S.key), muted = 0, chips = {};
   var list = S.items.filter(function (it) {
+    if (!inBase(it, f)) return false;   // 地方から開いたときは、その地方の記事だけ
     if (q) { if ((norm(it.t) + '\n' + norm(it.s)).indexOf(q) < 0) return false; }  // 検索は既読も含める
     else if (S.mode === 'unread') { if (it.r && !S.shown[it.id]) return false; }
-    if (mutedBy(it.t, f)) { muted++; if (S.filterOn) return false; }
-    return true;
+    var ck = chipKey(it, f), inChip = !S.chip || ck === S.chip, m = mutedBy(it.t, f);
+    if (m && inChip) muted++;
+    if (m && S.filterOn) return false;
+    if (ck !== null) chips[ck] = (chips[ck] || 0) + 1;   // チップの数（チップで絞る前）
+    return inChip;
   });
-  return { list: list, muted: muted };
+  return { list: list, muted: muted, chips: chips };
 }
 function visibleItems() { return listItems().list; }
+/** 一覧の上のチップ（提供元・県・カテゴリー）。多いときは上位 CHIP_MAX だけ出し、「＋N」で全部。 */
+var CHIP_MAX = 12;
+function renderChips(chips) {
+  var box = $('lChips'), f = site(S.key), keys = Object.keys(chips);
+  box.textContent = '';
+  if (S.chip && keys.indexOf(S.chip) < 0) keys.push(S.chip);
+  if (!f || !f.sub || (keys.length < 2 && !S.chip)) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  var order = isPref(f) && !S.sub.g ? rssGroupOrder() : null;   // 地方は北から。ほかは多い順
+  keys.sort(function (a, b) {
+    return order ? order.indexOf(a) - order.indexOf(b) : ((chips[b] || 0) - (chips[a] || 0)) || (a < b ? -1 : a > b ? 1 : 0);
+  });
+  var shown = S.chipsAll ? keys : keys.slice(0, CHIP_MAX);
+  if (S.chip && shown.indexOf(S.chip) < 0) shown.push(S.chip);
+  var all = el('button', 'chip sub' + (S.chip ? '' : ' on'), 'すべて');
+  all.onclick = function () { setChip(null); };
+  box.appendChild(all);
+  shown.forEach(function (k) {
+    var b = el('button', 'chip sub' + (k === S.chip ? ' on' : ''), k + ' ' + (chips[k] || 0));
+    b.onclick = function () { setChip(k === S.chip ? null : k); };
+    box.appendChild(b);
+  });
+  if (keys.length > shown.length || (S.chipsAll && keys.length > CHIP_MAX)) {
+    var more = el('button', 'chip sub more', S.chipsAll ? 'たたむ' : '＋' + (keys.length - shown.length));
+    more.onclick = function () { S.chipsAll = !S.chipsAll; keepY('list', renderList); };
+    box.appendChild(more);
+  }
+}
+/** チップを選ぶ（もう一度押すと外す）。「未読のみ」を押したときと同じく、読んだ記事は消える。 */
+function setChip(k) {
+  S.chip = k;
+  S.shown = {};
+  S.items.forEach(function (it) { if (!it.r) S.shown[it.id] = true; });
+  renderList();
+  setPaneY('list', 0);
+}
 function renderList() {
   var s = site(S.key), box = $('lBody'), r = listItems(), f = s;
-  var unread = unreadCount(), anyUnread = S.items.some(function (it) { return !it.r; });
-  if (s) { syncCounts(s); $('lTitle').textContent = s.title + '（' + unread + '）'; }
+  var unread = unreadCount(), anyUnread = S.items.some(function (it) { return !it.r && inView(it, f); });
+  if (s) {
+    syncCounts(s);
+    $('lTitle').textContent = s.title + (S.sub.g ? '｜' + S.sub.g : '') + (S.chip ? '｜' + S.chip : '') + '（' + unread + '）';
+  }
+  renderChips(r.chips);
   var seg = $('lMode').children;
   for (var i = 0; i < seg.length; i++) seg[i].classList.toggle('on', seg[i].getAttribute('data-m') === S.mode);
   var chip = $('lMuted');
@@ -513,29 +651,66 @@ $('bListBack').onclick = back;
 $('bAllRead').onclick = $('bAllRead2').onclick = allReadNext;
 $('lBanner').onclick = applyPending;
 
-/** 一覧の未読を全部既読にして、未読のある次のサイトへ（無ければサイト一覧へ）。 */
+/** チップごとの未読の数（今の地方の中。フィルター ON なら隠す記事を除く）。 */
+function chipUnread(f) {
+  var n = {};
+  S.items.forEach(function (it) {
+    if (it.r || !inBase(it, f) || (S.filterOn && mutedBy(it.t, f))) return;
+    var k = chipKey(it, f);
+    if (k !== null) n[k] = (n[k] || 0) + 1;
+  });
+  return n;
+}
+/** 「既読→次」で回る順の行：サイト。地方の行を出すサイト（Yahoo 地域）は地方ごと。 */
+function navRows() {
+  var rows = [];
+  S.sites.forEach(function (s) {
+    if (!isPref(s) || !s.subs) { rows.push({ s: s, g: null }); return; }
+    var by = {};
+    s.subs.forEach(function (x) { by[x.g] = x; });
+    rssGroupOrder().forEach(function (g) { rows.push({ s: s, g: g, x: by[g] || { unread: 0, unreadAll: 0 } }); });
+  });
+  return rows;
+}
+/** 一覧（地方・チップで絞っていればその分だけ）の未読を全部既読にして次へ。チップで絞っていれば未読のある次のチップ、
+ *  無ければ未読のある次のサイト（Yahoo 地域は次の地方）。どこにも無ければサイト一覧へ。 */
 function allReadNext() {
-  var ids = S.items.filter(function (it) { return !it.r; }).map(function (it) { return it.id; });
-  var now = Date.now(), c = S.cache[S.key];
-  S.items.forEach(function (it) { if (!it.r) it.r = now; });
+  var f = site(S.key), spec = viewSpec(f), now = Date.now(), c = S.cache[S.key];
+  var before = S.chip ? chipUnread(f) : null;
+  var ids = [];
+  S.items.forEach(function (it) { if (!it.r && inView(it, f)) { ids.push(it.id); it.r = now; } });
   // サイト一覧の数に入っていた記事（S.fetchedAt までに取り込んだ分）は、まだ受け取っていなくてもサーバーで既読にする
-  markRead(ids, S.key, S.fetchedAt);
+  // （絞っていれば、その地方・分類の分だけ）
+  markRead(ids, S.key, S.fetchedAt, spec);
   if (c && c.pending) localReads(S.key, c.pending);
-  var s = site(S.key); if (s) { s.unread = 0; s.unreadAll = 0; }
-  var i = S.sites.indexOf(s), next = null;
-  for (var j = 1; j <= S.sites.length; j++) {
-    var c = S.sites[(i + j) % S.sites.length];
-    if (cnt(c) > 0 && c !== s) { next = c; break; }
+  if (f) { syncCounts(f); if (!spec) { f.unread = 0; f.unreadAll = 0; } }
+  if (S.chip) {
+    // 次のチップ：前の並び（多い順・地方は北から）で今のチップの後ろ、無ければ前から
+    var after = chipUnread(f), keys = Object.keys(before), order = isPref(f) && !S.sub.g ? rssGroupOrder() : null;
+    keys.sort(function (a, b) { return order ? order.indexOf(a) - order.indexOf(b) : (before[b] - before[a]) || (a < b ? -1 : a > b ? 1 : 0); });
+    var at = keys.indexOf(S.chip), nextChip = null;
+    for (var k = 1; k <= keys.length; k++) {
+      var key = keys[(at + k) % keys.length];
+      if (key !== S.chip && after[key]) { nextChip = key; break; }
+    }
+    if (nextChip) { setChip(nextChip); return; }
   }
-  if (next) go({ v: 'list', k: next.key }, true);
-  else { toast('未読はもうありません'); go({ v: 'sites' }, true); }
+  var rows = navRows(), cur = -1;
+  var here = function (r) { return r.s.key === S.key && (!S.sub.g || r.g === S.sub.g); };
+  rows.forEach(function (r, i) { if (here(r)) cur = i; });
+  for (var j = 1; j <= rows.length; j++) {
+    var r = rows[(cur + j) % rows.length];
+    if (here(r)) continue;
+    if (r.g ? subCnt(r.x) > 0 : cnt(r.s) > 0) { go(r.g ? { v: 'list', k: r.s.key, g: r.g } : { v: 'list', k: r.s.key }, true); return; }
+  }
+  toast('未読はもうありません'); go({ v: 'sites' }, true);
 }
 
 // ---------- 記事 ----------
 function openDetail(id) {
   var it = null;
   S.items.forEach(function (x) { if (x.id === id) it = x; });
-  if (!it) { go({ v: 'list', k: S.key }, true); return; }
+  if (!it) { go(S.sub.g ? { v: 'list', k: S.key, g: S.sub.g } : { v: 'list', k: S.key }, true); return; }
   S.cur = it;
   var s = site(S.key);
   $('dSite').textContent = s ? s.title : '';
@@ -707,7 +882,62 @@ function openSettings(preset) {
   $('fWord').value = '';
   fillQuick();
   renderGroups();
+  renderProviders();
   show('settings');
+}
+
+// ---------- 設定（地域の提供元 → 都道府県。サーバーの providers シート） ----------
+/** 未登録の提供元（手元にある Yahoo 地域の記事から）。県は名前・題名から当てたものを選んでおく。 */
+function renderProviders() {
+  var prefSites = S.sites.filter(isPref);
+  $('pSec').classList.toggle('hidden', !prefSites.length);
+  if (!prefSites.length) return;
+  var errs = S.providerErrors || [];
+  $('pErr').textContent = errs.length ? 'シートで読めなかった行：\n' + errs.join('\n') : '';
+  $('pErr').classList.toggle('hidden', !errs.length);
+  var unreg = {};
+  prefSites.forEach(function (s) {
+    var c = S.cache[s.key];
+    (c ? c.items : []).forEach(function (it) {
+      var sb = subOf(it, s);
+      if (!sb || !sb.u || !sb.p) return;
+      var u = unreg[sb.p] = unreg[sb.p] || { n: 0, votes: {}, t: it.t };
+      u.n++;
+      if (RSS_PREFS.indexOf(sb.c) >= 0) u.votes[sb.c] = (u.votes[sb.c] || 0) + 1;   // 名前・題名から当てた県（記事ごと）
+    });
+  });
+  var keys = Object.keys(unreg).sort(function (a, b) { return unreg[b].n - unreg[a].n; });
+  $('pInfo').textContent = '登録済み ' + Object.keys(S.providers).length + ' 件／' +
+    (keys.length ? '未登録 ' + keys.length + ' 件（手元にある記事から）' : '未登録の提供元はありません');
+  var ul = $('pList');
+  ul.textContent = '';
+  keys.forEach(function (p) {
+    var u = unreg[p], li = el('li', 'prov');
+    u.guess = Object.keys(u.votes).sort(function (a, b) { return u.votes[b] - u.votes[a]; })[0] || '';   // 一番多く当たった県
+    li.appendChild(el('span', 'pn', p));
+    li.appendChild(el('span', 'pc', u.n + '件'));
+    var sel = el('select');
+    [['', '県を選ぶ']].concat(RSS_PREFS.map(function (x) { return [x, x]; }), [[RSS_SUB_NATIONAL, '全国（題名の地名で分ける）'], [RSS_SUB_ABROAD, '海外']])
+      .forEach(function (o) { var op = el('option', '', o[1]); op.value = o[0]; sel.appendChild(op); });
+    sel.value = u.guess;
+    li.appendChild(sel);
+    var b = el('button', 'primary', '登録');
+    b.onclick = function () {
+      if (!sel.value) { toast('県を選んでください'); sel.focus(); return; }
+      saveProviders([{ p: p, v: sel.value }], '「' + p + '」を ' + sel.value + ' にしました');
+    };
+    li.appendChild(b);
+    li.appendChild(el('span', 'pt', '例：' + u.t));
+    ul.appendChild(li);
+  });
+}
+function saveProviders(set, msg) {
+  var btns = document.querySelectorAll('#pList button');
+  for (var k = 0; k < btns.length; k++) btns[k].disabled = true;
+  call('rss_api_providers', [set], function (d) {
+    setSites(d); renderProviders(); toast(msg);
+    if (wide()) keepY('sites', renderSites);
+  }, function () { for (var k = 0; k < btns.length; k++) btns[k].disabled = false; });
 }
 /** 「グループに追加」の選択肢。開いていたサイトに効くグループを先に選んでおく。 */
 function fillQuick() {

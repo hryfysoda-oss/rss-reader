@@ -142,3 +142,16 @@ body.wide.panel #vList header.bar, body.wide.panel #vList .foot, body.wide.panel
 /* 複数ページの記事：ページの区切りと「続き」 */
 .detail .pagesep { margin: 26px 0 14px; text-align: center; color: var(--sub); font-size: 13px; }
 .detail .more { display: block; width: 100%; margin: 18px 0 4px; padding: 12px; font-size: 15px; }
+/* サブ分類：サイト一覧の地方の行（Yahoo 地域）・▾ 畳む・一覧の上のチップ */
+.site.subsite { padding: 8px 14px 8px 32px; font-size: 14px; }
+body.wide .site.subsite { padding: 5px 12px 5px 36px; font-size: 14px; }
+.site .tog { border: none; background: none; color: var(--sub); padding: 0 6px; font-size: 13px; }
+.chipbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.chip.sub { padding: 3px 10px; }
+.chip.sub.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip.sub.more { color: var(--accent); }
+.settings .prov { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.settings .prov .pn { flex: 1 1 180px; font-size: 15px; }
+.settings .prov .pc { font-size: 12px; color: var(--sub); }
+.settings .prov .pt { flex: 1 1 100%; font-size: 12px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings .prov select { font: inherit; font-size: 15px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--fg); }

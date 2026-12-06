@@ -1,0 +1,132 @@
+// サブ分類（Yahoo の提供元・Yahoo 地域の都道府県・産経の芸能など）の判定。
+// 同じファイルを gas\RSSリーダー\subcat.js（サーバー：サイト一覧の地方ごとの数・「既読→次」）と
+// RSSリーダー\web\subcat.js（画面：一覧の絞り込み）に置く。直したら必ず両方へコピーする（中身は同じ）。
+// どのサイトをどう分けるか（rule）はサーバーの config.js の RSS_SUBCATS。サーバーがサイト一覧で各サイトに付けて画面へ送る。
+// 提供元 → 都道府県のマスターはデータのスプレッドシートの providers シート（サーバーが {正規化した名前: 県} で画面へ送る）。
+
+var RSS_PREFS = ['北海道', '青森', '岩手', '宮城', '秋田', '山形', '福島', '茨城', '栃木', '群馬', '埼玉', '千葉', '東京', '神奈川',
+  '新潟', '富山', '石川', '福井', '山梨', '長野', '岐阜', '静岡', '愛知', '三重', '滋賀', '京都', '大阪', '兵庫', '奈良', '和歌山',
+  '鳥取', '島根', '岡山', '広島', '山口', '徳島', '香川', '愛媛', '高知', '福岡', '佐賀', '長崎', '熊本', '大分', '宮崎', '鹿児島', '沖縄'];
+var RSS_REGIONS = [
+  ['北海道', ['北海道']],
+  ['東北', ['青森', '岩手', '宮城', '秋田', '山形', '福島']],
+  ['関東', ['茨城', '栃木', '群馬', '埼玉', '千葉', '東京', '神奈川']],
+  ['中部', ['新潟', '富山', '石川', '福井', '山梨', '長野', '岐阜', '静岡', '愛知']],
+  ['近畿', ['三重', '滋賀', '京都', '大阪', '兵庫', '奈良', '和歌山']],
+  ['中国', ['鳥取', '島根', '岡山', '広島', '山口']],
+  ['四国', ['徳島', '香川', '愛媛', '高知']],
+  ['九州', ['福岡', '佐賀', '長崎', '熊本', '大分', '宮崎', '鹿児島']],
+  ['沖縄', ['沖縄']]
+];
+var RSS_REGION_OTHER = '全国・その他';   // マスターで「全国」「海外」の提供元で、題名から県が分からない記事と、未登録の提供元
+var RSS_SUB_NATIONAL = '全国', RSS_SUB_ABROAD = '海外', RSS_SUB_UNREG = '未登録';
+// 題名から県を当てるとき、県名だけ（「県」等が付かない）でも県とみなすもの。人の名前に多い県名（福島・石川・山口など）は
+// 「福島県」「（福島・…）」「=福島」のように書いてあるときだけ。
+var RSS_PREF_BARE = ['北海道', '青森', '岩手', '茨城', '栃木', '群馬', '埼玉', '東京', '神奈川', '新潟', '山梨', '岐阜', '静岡', '愛知', '三重',
+  '滋賀', '京都', '大阪', '兵庫', '奈良', '和歌山', '鳥取', '徳島', '愛媛', '佐賀', '大分', '鹿児島', '沖縄'];
+// 題名によく出る市の名前（県名が書いていないとき）。人の名前に多いもの（松本・金沢・豊田など）は入れない
+var RSS_CITIES = { '札幌': '北海道', '函館': '北海道', '旭川': '北海道', '釧路': '北海道', '帯広': '北海道', '小樽': '北海道',
+  '仙台': '宮城', '盛岡': '岩手', '郡山': '福島', 'いわき': '福島', '宇都宮': '栃木', '前橋': '群馬', 'さいたま': '埼玉',
+  '横浜': '神奈川', '川崎': '神奈川', '相模原': '神奈川', '横須賀': '神奈川', '甲府': '山梨',
+  '浜松': '静岡', '名古屋': '愛知', '豊橋': '愛知', '津市': '三重', '四日市': '三重', '堺市': '大阪',
+  '神戸': '兵庫', '姫路': '兵庫', '尼崎': '兵庫', '西宮': '兵庫', '米子': '鳥取', '松江': '島根', '出雲': '島根', '倉敷': '岡山',
+  '下関': '山口', '北九州': '福岡', '博多': '福岡', '久留米': '福岡', '那覇': '沖縄',
+  '浅草': '東京', '新宿': '東京', '池袋': '東京', '吉祥寺': '東京', '八王子': '東京', '鎌倉': '神奈川', '藤沢': '神奈川',
+  '川越': '埼玉', '大宮': '埼玉', '浦安': '千葉', '木更津': '千葉', '船橋': '千葉', '松戸': '千葉', '熱海': '静岡',
+  '沼津': '静岡', '志摩': '三重', '難波': '大阪', '心斎橋': '大阪', 
+  '尾道': '広島', '宗像': '福岡', '佐世保': '長崎', '別府': '大分', '延岡': '宮崎', '名護': '沖縄', '宮古島': '沖縄' };
+
+function rssSubNorm(s) { return String(s || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(); }
+
+/** Yahoo の題名の最後の半角かっこ＝提供元。中に全角かっこが入ることがある：「…(テレビ朝日系（ANN）)」。 */
+function rssProvider(title) {
+  var m = /\(([^()]+)\)\s*$/.exec(String(title || ''));
+  return m ? m[1].trim() : '';
+}
+
+/** 県の名前を短い形に（「沖縄県」「東京都」「大阪府」→ 沖縄・東京・大阪）。県でなければ ''。 */
+function rssPrefName(v) {
+  var s = String(v || '').normalize('NFKC').trim();
+  if (RSS_PREFS.indexOf(s) >= 0) return s;   // 「京都」の「都」は外さない
+  s = s.replace(/[都府県]$/, '');
+  return RSS_PREFS.indexOf(s) >= 0 ? s : '';
+}
+
+function rssRegionOf(pref) {
+  for (var i = 0; i < RSS_REGIONS.length; i++) if (RSS_REGIONS[i][1].indexOf(pref) >= 0) return RSS_REGIONS[i][0];
+  return RSS_REGION_OTHER;
+}
+
+/** 文の中から県を当てる（一番前に出てくるもの）。県名＋「県・府・都」や「（県名・」「=県名」は確か、県名だけは RSS_PREF_BARE だけ、
+ *  市の名前は RSS_CITIES。「東京都」の「京都」は京都にしない。当たらなければ ''。 */
+function rssPrefIn(text) {
+  var t = String(text || '').normalize('NFKC'), best = '', at = Infinity;
+  RSS_PREFS.forEach(function (p) {
+    var i = -1;
+    while ((i = t.indexOf(p, i + 1)) >= 0) {
+      if (i >= at) return;
+      if (p === '京都' && t.charAt(i - 1) === '東') continue;
+      var after = t.charAt(i + p.length), before = t.charAt(i - 1);
+      var sure = p === '北海道' || /[県府都・)）=]/.test(after) || /[(（=・]/.test(before);
+      if (sure || RSS_PREF_BARE.indexOf(p) >= 0) { best = p; at = i; return; }
+    }
+  });
+  Object.keys(RSS_CITIES).forEach(function (c) {
+    var i = t.indexOf(c);
+    if (i >= 0 && i < at) { best = RSS_CITIES[c]; at = i; }
+  });
+  return best;
+}
+
+/** URL の部品。 */
+function rssUrlParts(url) {
+  var m = /^[a-z]+:\/\/([^\/?#]+)([^?#]*)(\?[^#]*)?/i.exec(String(url || ''));
+  if (!m) return { host: '', path: [], query: {} };
+  var q = {};
+  (m[3] || '').slice(1).split('&').forEach(function (kv) {
+    if (!kv) return;
+    var p = kv.split('=');
+    try { q[decodeURIComponent(p[0])] = decodeURIComponent(p.slice(1).join('=').replace(/\+/g, ' ')); } catch (e) {}
+  });
+  return { host: m[1].toLowerCase().replace(/:\d+$/, ''), path: m[2].split('/').filter(function (x) { return x; }), query: q };
+}
+
+/** 記事のサブ分類。rule はサイトの分け方（config.js の RSS_SUBCATS）、master は {正規化した提供元: 県・全国・海外}。
+ *  返すのは {g 上の段（地方。県で分けるサイトだけ）, c 分類（県・提供元・カテゴリー）, p 提供元, u 未登録なら true} か null。 */
+function rssSubOf(title, link, rule, master) {
+  if (!rule || !rule.k) return null;
+  var k = rule.k, map = rule.map || {}, v;
+  if (k === 'provider') return { g: '', c: rssProvider(title) || '（提供元なし）' };
+  if (k === 'host') { v = rssUrlParts(link).host.replace(/^www\./, ''); return { g: '', c: map[v] || v || '（不明）' }; }
+  if (k === 'query' || k === 'path') {
+    var u = rssUrlParts(link);
+    v = k === 'query' ? (u.query[rule.p] || '') : (u.path[rule.i] || '');
+    return { g: '', c: map[v] || (v ? (map['*'] || v) : (map[''] || 'その他')) };
+  }
+  if (k === 'suffix') {
+    var t = String(title || '').trim(), list = rule.list || [];
+    for (var i = 0; i < list.length; i++) if (t.slice(-list[i][0].length) === list[i][0]) return { g: '', c: list[i][1] };
+    return { g: '', c: rule.none || 'その他' };
+  }
+  if (k === 'pref') {
+    var p = rssProvider(title), m = (master || {})[rssSubNorm(p)] || '', pref = rssPrefName(m);
+    if (!pref && m !== RSS_SUB_ABROAD) {
+      // マスターに無い提供元は名前から、それでも分からない・全国の提供元は題名から当てる（2026/12/07 ユーザー指示：題名）
+      if (!m) pref = rssPrefIn(p);
+      if (!pref) pref = rssPrefIn(String(title || '').replace(/\([^()]*\)\s*$/, ''));
+    }
+    if (pref) return { g: rssRegionOf(pref), c: pref, p: p, u: !m };
+    return { g: RSS_REGION_OTHER, c: m === RSS_SUB_ABROAD ? RSS_SUB_ABROAD : m ? RSS_SUB_NATIONAL : RSS_SUB_UNREG, p: p, u: !m };
+  }
+  return null;
+}
+
+/** 上の段（地方）の並び。 */
+function rssGroupOrder() { return RSS_REGIONS.map(function (r) { return r[0]; }).concat([RSS_REGION_OTHER]); }
+
+/** spec（{g, c} のうち入っているもの）に記事の分類が当てはまるか。 */
+function rssSubMatch(sb, spec) {
+  if (!spec || (!spec.g && !spec.c)) return true;
+  if (!sb) return false;
+  return (!spec.g || sb.g === spec.g) && (!spec.c || sb.c === spec.c);
+}

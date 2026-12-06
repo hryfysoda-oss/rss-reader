@@ -56,6 +56,16 @@
       <p class="err hidden" id="fErr"></p>
       <div class="ghead"><b>グループ</b><span style="flex:1"></span><button id="fNew">＋ 新しいグループ</button></div>
       <ul class="list" id="fList"></ul>
+      <div id="pSec" class="hidden">
+        <h3>地域の提供元（都道府県）</h3>
+        <p class="help">Yahoo の地域ニュースは、題名の最後の ( ) の提供元から都道府県を決めて、サイト一覧の地方の行・一覧の県のチップに分けます。
+          下は県が決まっていない（未登録の）提供元です。名前や題名から当てた県を選んであるので、確かめて「登録」してください。
+          「全国」にした提供元（みんなの経済新聞など）は記事の題名の地名から県を当て、分からなければ「全国・その他」に入れます。
+          スプレッドシート「RSSリーダー（データ）」の providers シートでも直せます。</p>
+        <p class="err hidden" id="pErr"></p>
+        <p class="help" id="pInfo"></p>
+        <ul class="list" id="pList"></ul>
+      </div>
       <p class="help" id="appVer"></p>
     </div>
   </section>
@@ -83,6 +93,8 @@
       </div></div>
     </header>
     <div id="lBanner" class="banner hidden"></div>
+    <!-- サブ分類のチップ（提供元・県・カテゴリーで絞る。分け方のあるサイトだけ） -->
+    <div id="lChips" class="chipbar hidden"></div>
     <ul class="list" id="lBody"></ul>
     <div class="foot" id="lFoot"><button class="primary" id="bAllRead2">すべて既読にして次のサイトへ</button></div>
     <p class="empty ph">左のサイトを選んでください（キーボード：j で記事を開く・k 前・Esc 閉じる）</p>
@@ -112,6 +124,7 @@
 <div class="rz" id="rzDetail" title="ドラッグで幅を変える（ダブルクリックで元に）"></div>
 <script src="config.js"></script>
 <script src="extract.js"></script>
+<script src="subcat.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

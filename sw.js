@@ -1,7 +1,7 @@
 // 画面のファイルを端末に置いておく（電波が無くても開ける）。つながるときは毎回新しいものを取り、置き直す（更新がすぐ効く）。
 // データ（Apps Script の API）は別のサイトなので触らない。
-var CACHE = 'rss-shell-v1';
-var SHELL = ['./', 'index.html', 'style.css', 'config.js', 'extract.js', 'app.js', 'manifest.webmanifest',
+var CACHE = 'rss-shell-v2';
+var SHELL = ['./', 'index.html', 'style.css', 'config.js', 'extract.js', 'subcat.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon-32.png'];
 
 self.addEventListener('install', function (e) {
