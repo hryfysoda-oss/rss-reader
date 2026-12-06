@@ -104,9 +104,9 @@ function rssSubOf(title, link, rule, master) {
     return { g: '', c: map[v] || (v ? (map['*'] || v) : (map[''] || 'その他')) };
   }
   if (k === 'suffix') {
-    var t = String(title || '').trim(), list = rule.list || [];
-    for (var i = 0; i < list.length; i++) if (t.slice(-list[i][0].length) === list[i][0]) return { g: '', c: list[i][1] };
-    return { g: '', c: rule.none || 'その他' };
+    var sm = new RegExp(rule.re).exec(String(title || '').trim());
+    v = sm ? sm[1].normalize('NFKC').replace(/\s+/g, ' ').trim() : '';
+    return { g: '', c: map[v] || v || rule.none || 'その他' };
   }
   if (k === 'pref') {
     var p = rssProvider(title), m = (master || {})[rssSubNorm(p)] || '', pref = rssPrefName(m);
@@ -119,6 +119,14 @@ function rssSubOf(title, link, rule, master) {
     return { g: RSS_REGION_OTHER, c: m === RSS_SUB_ABROAD ? RSS_SUB_ABROAD : m ? RSS_SUB_NATIONAL : RSS_SUB_UNREG, p: p, u: !m };
   }
   return null;
+}
+
+/** 表示する題名（分け方が strip なら、題名の終わりの分類の部分を消す。沖縄タイムスの「 - 沖縄タイムス紙面掲載記事」など）。 */
+function rssTitle(title, rule) {
+  var t = String(title || '');
+  if (!rule || !rule.strip || !rule.re) return t;
+  var s = t.trim().replace(new RegExp(rule.re), '');
+  return s || t;
 }
 
 /** 上の段（地方）の並び。 */

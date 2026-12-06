@@ -602,7 +602,7 @@ function renderList() {
   r.list.forEach(function (it) {
     var m = mutedBy(it.t, f);
     var li = el('li', 'item' + (it.r ? ' read' : '') + (m ? ' muted' : ''));
-    var t = el('div', 't', it.t || '（題名なし）');
+    var t = el('div', 't', rssTitle(it.t, f && f.sub) || '（題名なし）');
     t.appendChild(el('span', 'd', fmtTime(it.d)));
     if (m) { var mw = el('span', 'mw', '非表示：' + m.w); if (m.g) mw.title = 'グループ：' + m.g; t.appendChild(mw); }
     li.appendChild(t);
@@ -714,7 +714,7 @@ function openDetail(id) {
   S.cur = it;
   var s = site(S.key);
   $('dSite').textContent = s ? s.title : '';
-  $('dTitle').textContent = it.t || '（題名なし）';
+  $('dTitle').textContent = rssTitle(it.t, s && s.sub) || '（題名なし）';
   $('dTitle').href = it.l; $('dOpen').href = it.l;
   $('dMeta').textContent = fmtTime(it.d);
   var body = $('dBody'); body.textContent = '';
