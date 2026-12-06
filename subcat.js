@@ -129,6 +129,16 @@ function rssTitle(title, rule) {
   return s || t;
 }
 
+/** 別のサイトの同じ記事を見分けるための題名（Yahoo の (提供元)・沖縄タイムスの終わりを除き、NFKC で空白を除く）。
+ *  短い題名（「首相動静」など、別の記事でも同じになりやすい）は ''（つながない）。 */
+var RSS_TWIN_MIN = 12;
+function rssTwinKey(title, rule) {
+  var t = String(title || '');
+  if (rule && (rule.k === 'provider' || rule.k === 'pref')) t = t.replace(/\([^()]*\)\s*$/, '');
+  t = rssTitle(t, rule).normalize('NFKC').replace(/\s+/g, '');
+  return t.length >= RSS_TWIN_MIN ? t : '';
+}
+
 /** 上の段（地方）の並び。 */
 function rssGroupOrder() { return RSS_REGIONS.map(function (r) { return r[0]; }).concat([RSS_REGION_OTHER]); }
 
