@@ -101,7 +101,7 @@ var subMemo = new WeakMap(), subVer = '';
 function subOf(it, f) {
   if (!f || !f.sub) return null;
   var m = subMemo.get(it);
-  if (m === undefined) { m = rssSubOf(it.t, it.l, f.sub, S.providers); subMemo.set(it, m); }
+  if (m === undefined) { m = rssSubOf(it.t, it.l, f.sub, S.providers, it.s); subMemo.set(it, m); }
   return m;
 }
 function isPref(f) { return !!(f && f.sub && f.sub.k === 'pref'); }
@@ -903,7 +903,7 @@ function renderProviders() {
       if (!sb || !sb.u || !sb.p) return;
       var u = unreg[sb.p] = unreg[sb.p] || { n: 0, votes: {}, t: it.t };
       u.n++;
-      if (RSS_PREFS.indexOf(sb.c) >= 0) u.votes[sb.c] = (u.votes[sb.c] || 0) + 1;   // 名前・題名から当てた県（記事ごと）
+      if (RSS_PREFS.indexOf(sb.c) >= 0) u.votes[sb.c] = (u.votes[sb.c] || 0) + 1;   // 名前・要約の住所・題名から当てた県（記事ごと）
     });
   });
   var keys = Object.keys(unreg).sort(function (a, b) { return unreg[b].n - unreg[a].n; });

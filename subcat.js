@@ -61,7 +61,9 @@ function rssRegionOf(pref) {
  *  RSS_PREF_BARE だけ（name＝提供元の名前なら、人の名前ではないので県名だけでもよい：OHK岡山放送）、市の名前は RSS_CITIES と
  *  places.js の市区町村（下）。
  *  「東京都」の「京都」は京都にしない。当たらなければ ''。 */
-function rssPrefIn(text, name) {
+function rssPrefIn(text, name) { return rssPrefFind(text, name).p; }
+/** rssPrefIn と同じで、見つけた位置も返す（{p 県か '', at 位置}）。 */
+function rssPrefFind(text, name) {
   var t = String(text || '').normalize('NFKC'), best = '', at = Infinity;
   RSS_PREFS.forEach(function (p) {
     var i = -1;
@@ -92,8 +94,46 @@ function rssPrefIn(text, name) {
     w = u.slice(0, k);
     if (idx.stem[w] && /^[でにのへ・、 「(（]/.test(u.charAt(k))) { best = idx.stem[w]; at = 0; break; }
   }
-  return best;
+  return { p: best, at: best ? at : -1 };
 }
+
+/** 提供元の名前の頭にある市町村名（「苫小牧民報」「江東経済新聞」）→ 県か ''。名前に県名が無いときに使う。
+ *  「宮古毎日新聞」（沖縄）が岩手の宮古市になるように外れることがあるので、自動の登録は記事と食い違わないときだけ（providers.js）。 */
+function rssNameHead(name) {
+  var idx = rssPlaceIndex(), n = rssPlaceNorm(name);
+  for (var k = Math.min(7, n.length - 1); k >= 2; k--) {
+    var w = n.slice(0, k);
+    if (idx.full[w]) return idx.full[w];
+    if (idx.stem[w]) return idx.stem[w];
+  }
+  return '';
+}
+
+/** 要約の（ ）の中の住所（「（江東区越中島）」「（大阪市北区梅田1）」「（静岡県…）」）→ 県か ''。一番前のもの。 */
+function rssAddrPref(summary) {
+  var idx = rssPlaceIndex(), re = /[（(]([^（）()]{2,40})[）)]/g, m;
+  var s = rssPlaceNorm(String(summary || '')).replace(/\(/g, '（').replace(/\)/g, '）');
+  while ((m = re.exec(s))) {
+    var a = m[1], pm = /^(北海道|東京都|京都府|大阪府|.{2,3}県)/.exec(a), p = pm ? rssPrefName(pm[1]) : '';
+    if (p) return p;
+    for (var k = Math.min(7, a.length); k >= 3; k--) {
+      var w = a.slice(0, k);
+      if (/[市区町村]$/.test(w) && idx.full[w]) return idx.full[w];
+    }
+  }
+  return '';
+}
+
+/** 記事そのものから当てた県（{p 県か '', w a 要約の住所・t 題名}）。題名の頭の地名（「横浜グリーン…」「江東・…」）→ 要約の住所
+ *  （「（江東区越中島）」。会社の本社のこともあるので頭の地名より後）→ 題名の途中の地名、の順。提供元の名前は使わない。 */
+function rssArticleFind(title, summary) {
+  var f = rssPrefFind(String(title || '').replace(/\([^()]*\)\s*$/, '')), a;
+  if (f.p && f.at === 0) return { p: f.p, w: 't' };
+  if ((a = rssAddrPref(summary))) return { p: a, w: 'a' };
+  return { p: f.p, w: f.p ? 't' : '' };
+}
+/** 記事そのものから当てた県か ''（自動の登録の裏付けに使う）。 */
+function rssArticlePref(title, summary) { return rssArticleFind(title, summary).p; }
 
 /** 市区町村の名前をそろえる（駒ヶ根／駒ケ根）。 */
 function rssPlaceNorm(s) { return String(s || '').normalize('NFKC').replace(/ヶ/g, 'ケ').replace(/ヵ/g, 'カ'); }
@@ -129,9 +169,10 @@ function rssUrlParts(url) {
   return { host: m[1].toLowerCase().replace(/:\d+$/, ''), path: m[2].split('/').filter(function (x) { return x; }), query: q };
 }
 
-/** 記事のサブ分類。rule はサイトの分け方（config.js の RSS_SUBCATS）、master は {正規化した提供元: 県・全国・海外}。
- *  返すのは {g 上の段（地方。県で分けるサイトだけ）, c 分類（県・提供元・カテゴリー）, p 提供元, u 未登録なら true} か null。 */
-function rssSubOf(title, link, rule, master) {
+/** 記事のサブ分類。rule はサイトの分け方（config.js の RSS_SUBCATS）、master は {正規化した提供元: 県・全国・海外}、summary は要約。
+ *  返すのは {g 上の段（地方。県で分けるサイトだけ）, c 分類（県・提供元・カテゴリー）, p 提供元, u 未登録なら true,
+ *  w 県をどこから決めたか（m マスター・n 名前の県名・h 名前の頭の市町村・a 要約の住所・t 題名）} か null。 */
+function rssSubOf(title, link, rule, master, summary) {
   if (!rule || !rule.k) return null;
   var k = rule.k, map = rule.map || {}, v;
   if (k === 'provider') return { g: '', c: rssProvider(title) || '（提供元なし）' };
@@ -147,14 +188,18 @@ function rssSubOf(title, link, rule, master) {
     return { g: '', c: map[v] || v || rule.none || 'その他' };
   }
   if (k === 'pref') {
-    var p = rssProvider(title), m = (master || {})[rssSubNorm(p)] || '', pref = rssPrefName(m);
+    var p = rssProvider(title), sre = rule.subp && rule.subp[p], sm = sre ? new RegExp(sre).exec(String(summary || '')) : null;
+    if (sm) p = sm[1].trim();   // みんなの経済新聞は要約の「（江東経済新聞）」を提供元に（2026/12/07 ユーザー指示）
+    var m = (master || {})[rssSubNorm(p)] || '', pref = rssPrefName(m), w = pref ? 'm' : '';
+    // マスターに無い提供元は名前（県名 → 頭の市町村）から、それでも分からない・全国の提供元は記事（題名の頭の地名 → 要約の住所
+    // → 題名の途中の地名）から当てる（2026/12/07 ユーザー指示）
     if (!pref && m !== RSS_SUB_ABROAD) {
-      // マスターに無い提供元は名前から、それでも分からない・全国の提供元は題名から当てる（2026/12/07 ユーザー指示：題名）
-      if (!m) pref = rssPrefIn(p, true);
-      if (!pref) pref = rssPrefIn(String(title || '').replace(/\([^()]*\)\s*$/, ''));
+      if (!m && (pref = rssPrefIn(p, true))) w = 'n';
+      else if (!m && (pref = rssNameHead(p))) w = 'h';
+      else { var af = rssArticleFind(title, summary); pref = af.p; w = af.w; }
     }
-    if (pref) return { g: rssRegionOf(pref), c: pref, p: p, u: !m };
-    return { g: RSS_REGION_OTHER, c: m === RSS_SUB_ABROAD ? RSS_SUB_ABROAD : m ? RSS_SUB_NATIONAL : RSS_SUB_UNREG, p: p, u: !m };
+    if (pref) return { g: rssRegionOf(pref), c: pref, p: p, u: !m, w: w };
+    return { g: RSS_REGION_OTHER, c: m === RSS_SUB_ABROAD ? RSS_SUB_ABROAD : m ? RSS_SUB_NATIONAL : RSS_SUB_UNREG, p: p, u: !m, w: '' };
   }
   return null;
 }
