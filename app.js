@@ -258,11 +258,20 @@ function showCur() {
 }
 
 // ---------- サイト一覧 ----------
+// 最後の取得からこれ以上たっていたら「止まっています」（取得は10分ごと。Apps Script の1日90分を超えると止まる）
+var STOP_MINUTES = 30;
+/** 取りこぼし（あふれ）の記録のうち、24時間以内のもの [[時刻ms, 件数], …]。 */
+function overRecent(s) {
+  var min = Date.now() - 24 * 60 * 60 * 1000;
+  return (s.over || []).filter(function (x) { return x[0] >= min; });
+}
 function setSites(d) {
   if (!d || !d.feeds) return;
   S.sites = d.feeds; S.fetchedAt = d.fetchedAt; S.filters = d.filters || []; S.filterErrors = d.filterErrors || [];
   S.groups = d.filterGroups || groupsFromRules(S.filters);
   S.providers = d.providers || {}; S.providerErrors = d.providerErrors || [];
+  // 自動の取得が止まっていないか：サーバーの今（応答した時刻）と最後の取得を比べる。手元に保存した一覧（now が無い）では見ない
+  if (d.now) { S.stopped = d.now - (d.fetchedAt || 0) > STOP_MINUTES * 60000; S.usage = d.usage || {}; }
   // マスター・分け方が変わったら分類を作り直す
   var ver = JSON.stringify([S.providers, S.sites.map(function (s) { return s.sub || 0; })]);
   if (ver !== subVer) { subVer = ver; subMemo = new WeakMap(); }
@@ -298,6 +307,13 @@ function renderSites() {
     var li = el('li', 'site' + (cnt(s) ? '' : ' zero') + (open && !S.sub.g ? ' sel' : ''));
     var name = el('span', 'name', s.title);
     if (s.err) { name.appendChild(document.createElement('br')); name.appendChild(el('span', 'err', '⚠ ' + s.err)); }
+    var ov = overRecent(s);
+    if (ov.length) {
+      name.appendChild(document.createElement('br'));
+      var w = el('span', 'err', '⚠ 取りこぼし 24時間で' + ov.length + '回（最後 ' + fmtTime(ov[ov.length - 1][0]) + '）');
+      w.title = 'フィードに載る件数より多く出て、取る前に押し出された記事があります。くわしくは設定の「自動の取得」';
+      name.appendChild(w);
+    }
     li.appendChild(name);
     // 地方の行（Yahoo 地域）：未読のある地方だけ。▾／▸ で畳む
     var subs = isPref(s) ? (s.subs || []).filter(function (x) { return subCnt(x) > 0 || (open && S.sub.g === x.g); }) : [];
@@ -324,9 +340,15 @@ function renderSites() {
       ul.appendChild(c);
     });
   });
+  if (S.stopped) {
+    var stop = el('p', 'stopwarn', '⚠ 自動の取得が ' + fmtTime(S.fetchedAt) + ' から止まっています。Apps Script の1日の上限（90分）を' +
+      '超えたかもしれません。「更新」で手で取れます。直し方は 日々の運用一覧.txt の「RSSリーダーの自動の取得が止まったとき」。');
+    box.appendChild(stop);
+  }
   box.appendChild(ul);
   $('sTotal').textContent = total ? '未読 ' + total : '未読なし';
   $('sFetched').textContent = S.fetchedAt ? fmtTime(S.fetchedAt) + ' 取得' : '';
+  $('sFetched').classList.toggle('stopped', !!S.stopped);
 }
 $('bRefresh').onclick = function () {
   var b = this; b.disabled = true; b.textContent = '取得中…';
@@ -883,7 +905,32 @@ function openSettings(preset) {
   fillQuick();
   renderGroups();
   renderProviders();
+  renderAuto();
   show('settings');
+}
+/** 設定の「自動の取得」：止まっていないか・日ごとのトリガーの時間（RSS の分）・取りこぼしの記録（7日分）。 */
+function renderAuto() {
+  $('aStop').classList.toggle('hidden', !S.stopped);
+  $('aStop').textContent = S.stopped ? '⚠ 自動の取得が ' + fmtTime(S.fetchedAt) + ' から止まっています（日々の運用一覧.txt の「RSSリーダーの自動の取得が止まったとき」）' : '';
+  var ul = $('aUsage'), u = S.usage || {};
+  ul.textContent = '';
+  Object.keys(u).sort().reverse().slice(0, 7).forEach(function (day) {
+    var x = u[day], min = x.ms / 60000;
+    var li = el('li', 'usage', day.slice(5).replace('-', '/') + '　' + min.toFixed(1) + '分' +
+      '（全サイト ' + (x.full || 0) + '回・Yahoo 地域だけ ' + (x.extra || 0) + '回・何もしない ' + (x.idle || 0) + '回）' +
+      (min > 45 ? '　⚠ RSS だけで上限の半分を超えています' : ''));
+    ul.appendChild(li);
+  });
+  if (!ul.firstChild) ul.appendChild(el('li', 'usage', '（記録はまだありません）'));
+  var lines = [];
+  S.sites.forEach(function (s) {
+    (s.over || []).forEach(function (x) { lines.push({ at: x[0], t: s.title + '：' + fmtTime(x[0]) + ' に ' + x[1] + '件が全部新しい' }); });
+  });
+  lines.sort(function (a, b) { return b.at - a.at; });
+  $('aOver').textContent = lines.length
+    ? '取りこぼし（7日分）：前の取得からの間に、フィードに載る件数より多く出た回です。多いときは混む時間を広げます（仕様書の「取得の間隔」）。\n' +
+      lines.map(function (l) { return '・' + l.t; }).join('\n')
+    : '取りこぼし：この7日はありません。';
 }
 
 // ---------- 設定（地域の提供元 → 都道府県。サーバーの providers シート） ----------

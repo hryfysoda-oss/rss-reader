@@ -28,6 +28,8 @@ ul.list { list-style: none; margin: 0; padding: 0; }
 .count { min-width: 28px; text-align: center; font-size: 13px; background: var(--unread); color: #fff; border-radius: 12px; padding: 1px 8px; }
 .site.zero .count { background: none; color: var(--sub); }
 .site .err { color: var(--err); font-size: 12px; }
+.stopwarn { margin: 0; padding: 10px 14px; background: var(--banner); color: var(--err); font-size: 13px; }
+.bar .sub.stopped { color: var(--err); font-weight: bold; }
 .item { padding: 11px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .item .t { font-weight: bold; }
 .item .d { font-weight: normal; font-size: 12px; color: var(--sub); margin-left: 6px; white-space: nowrap; }
@@ -64,6 +66,8 @@ ul.list { list-style: none; margin: 0; padding: 0; }
   background: var(--card); color: var(--fg); min-width: 0; width: 100%; resize: vertical; }
 .settings .add textarea { flex: 1 1 200px; width: auto; }
 .settings .err { font-size: 13px; color: var(--err); white-space: pre-line; }
+#aOver { white-space: pre-line; }
+.settings .usage { padding: 6px 2px; font-size: 13px; border-bottom: 1px solid var(--line); }
 .settings .ghead { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; }
 .group { border-bottom: 1px solid var(--line); }
 .group .gh { padding: 10px 2px; cursor: pointer; }
