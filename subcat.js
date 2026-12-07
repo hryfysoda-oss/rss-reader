@@ -57,9 +57,10 @@ function rssRegionOf(pref) {
   return RSS_REGION_OTHER;
 }
 
-/** 文の中から県を当てる（一番前に出てくるもの）。県名＋「県・府・都」や「（県名・」「=県名」は確か、県名だけは RSS_PREF_BARE だけ、
- *  市の名前は RSS_CITIES。「東京都」の「京都」は京都にしない。当たらなければ ''。 */
-function rssPrefIn(text) {
+/** 文の中から県を当てる（一番前に出てくるもの）。県名＋「県・府・都」や「（県名・」「=県名」「【県名】」は確か、県名だけは
+ *  RSS_PREF_BARE だけ（name＝提供元の名前なら、人の名前ではないので県名だけでもよい：OHK岡山放送）、市の名前は RSS_CITIES。
+ *  「東京都」の「京都」は京都にしない。当たらなければ ''。 */
+function rssPrefIn(text, name) {
   var t = String(text || '').normalize('NFKC'), best = '', at = Infinity;
   RSS_PREFS.forEach(function (p) {
     var i = -1;
@@ -67,7 +68,7 @@ function rssPrefIn(text) {
       if (i >= at) return;
       if (p === '京都' && t.charAt(i - 1) === '東') continue;
       var after = t.charAt(i + p.length), before = t.charAt(i - 1);
-      var sure = p === '北海道' || /[県府都・)）=]/.test(after) || /[(（=・]/.test(before);
+      var sure = name || p === '北海道' || /[県府都・)）=】］\]]/.test(after) || /[(（=・【［\[]/.test(before);
       if (sure || RSS_PREF_BARE.indexOf(p) >= 0) { best = p; at = i; return; }
     }
   });
@@ -112,7 +113,7 @@ function rssSubOf(title, link, rule, master) {
     var p = rssProvider(title), m = (master || {})[rssSubNorm(p)] || '', pref = rssPrefName(m);
     if (!pref && m !== RSS_SUB_ABROAD) {
       // マスターに無い提供元は名前から、それでも分からない・全国の提供元は題名から当てる（2026/12/07 ユーザー指示：題名）
-      if (!m) pref = rssPrefIn(p);
+      if (!m) pref = rssPrefIn(p, true);
       if (!pref) pref = rssPrefIn(String(title || '').replace(/\([^()]*\)\s*$/, ''));
     }
     if (pref) return { g: rssRegionOf(pref), c: pref, p: p, u: !m };
