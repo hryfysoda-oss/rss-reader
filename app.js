@@ -423,11 +423,50 @@ function markRead(ids, feed, upto, spec) {
   if (!ids.length && !feed) return;
   var now = Date.now(), e = { at: now, done: 0 }, fe = null;
   ids.forEach(function (id) { unsent[id] = e; });
+  markTwins(ids, e);
   if (feed) { fe = { upto: upto, at: now, done: 0, spec: spec || null }; (unsentFeed[feed] = unsentFeed[feed] || []).push(fe); }
   call('rss_api_mark', feed ? [ids, true, feed, upto, spec || null] : [ids, true], function () {
     var t = Date.now(); e.done = t; if (fe) fe.done = t;
   });
   saveCache();
+}
+/** 別のサイトの同じ記事（同じリンク、または題名が同じで発行が2日以内）も手元ですぐ既読にする。サーバー（store.js の rss_mark_・
+ *  rss_twins_）も同じ条件で既読にするが、画面は次に取り直すまで未読のままだった（NHK 政治と経済。2026/12/08 ユーザー指摘）。 */
+var TWIN_DAYS = 2 * 24 * 3600 * 1000;
+function markTwins(ids, e) {
+  var want = {}, links = {}, keys = {};
+  ids.forEach(function (id) { want[id] = true; });
+  S.sites.forEach(function (s) {
+    var c = S.cache[s.key];
+    if (c) c.items.forEach(function (it) {
+      if (!want[it.id]) return;
+      if (it.l) links[it.l] = true;
+      var k = rssTwinKey(it.t, s.sub);
+      if (k) (keys[k] = keys[k] || []).push({ feed: s.key, d: it.d || 0 });
+    });
+  });
+  S.sites.forEach(function (s) {
+    var c = S.cache[s.key];
+    if (!c) return;
+    c.items.concat(c.pending || []).forEach(function (it) {
+      if (it.r || want[it.id]) return;
+      var hit = it.l && links[it.l];
+      if (!hit) {
+        var h = keys[rssTwinKey(it.t, s.sub)];
+        hit = h && h.some(function (x) { return x.feed !== s.key && Math.abs(x.d - (it.d || 0)) <= TWIN_DAYS; });
+      }
+      if (!hit) return;
+      it.r = e.at; unsent[it.id] = e;
+      if (c.pending && c.items.indexOf(it) < 0) return;   // お知らせ（pending）だけにある記事は数に入っていない
+      // サイト一覧の数を減らす（地方の行も）
+      var m = mutedBy(it.t, s);
+      s.unreadAll = Math.max(0, (s.unreadAll || 0) - 1); if (!m) s.unread = Math.max(0, (s.unread || 0) - 1);
+      if (s.subs && isPref(s)) s.subs.forEach(function (x) {
+        if (x.g !== subOf(it, s).g) return;
+        x.unreadAll = Math.max(0, x.unreadAll - 1); if (!m) x.unread = Math.max(0, x.unread - 1);
+      });
+    });
+  });
 }
 function pruneUnsent() {
   var now = Date.now(), old = function (e) { return e.done && now - e.done > MARK_HOLD; };
