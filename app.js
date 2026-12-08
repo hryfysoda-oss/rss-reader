@@ -496,7 +496,7 @@ function openList(key, g) {
   var s = site(key), c = S.cache[key];
   S.key = key; S.scroll.list = 0;
   S.sub = { g: g && isPref(s) ? g : null }; S.chip = null; S.chipsAll = false;
-  $('lTitle').textContent = s ? s.title : '';
+  $('lTitle').textContent = s ? s.title : ''; $('lTitle').classList.remove('two');
   $('lSearch').value = '';
   setTools(false);
   showBanner(c && c.pending);
@@ -603,22 +603,40 @@ function setChip(k) {
   renderList();
   setPaneY('list', 0);
 }
+/** 一覧の題名に出す分類の短い形（スマホで切れないよう、意味の変わらない部分を省く）：末尾の（…）［…］（テレビ朝日系（ANN）→
+ *  テレビ朝日系）・「Yahoo!ニュース オリジナル」・ドメインの www. と終わり（.hatenablog.jp・.co.jp・.com など）。全部消えるならそのまま。 */
+function shortSub(v) {
+  var t = String(v || '');
+  if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(t)) {
+    t = t.replace(/^www\./, '').replace(/\.(hatenablog|hatena|hateblo|hatenadiary)(\.[a-z]+)+$/, '')
+      .replace(/\.(co|or|ne|ac|go)\.jp$/, '').replace(/\.(com|jp|net|org|dev|io|info|blog|me|app|tech)$/, '');
+  } else {
+    t = t.replace(/^Yahoo!ニュース\s*オリジナル\s*/, '').replace(/\s*[（(［\[][^（）()［］\[\]]*[）)］\]]\s*$/, '').trim();
+  }
+  return t || String(v || '');
+}
 function renderList() {
   var s = site(S.key), box = $('lBody'), r = listItems(), f = s;
   var unread = unreadCount(), anyUnread = S.items.some(function (it) { return !it.r && inView(it, f); });
   if (s) {
     syncCounts(s);
-    // スマホで「…」に切れてどこを見ているか分からないので（2026/12/08 ユーザー指示）：地方の行から開いたときは、サイト名を
-    // 出さずに一番細かい分類（県のチップ、無ければ地方）だけ。ほかのサイトでチップを選んだときは「サイト名｜チップ」で
-    // サイト名のほうを縮める。件数は切らない
-    var h = $('lTitle'), cnt = '（' + unread + '）';
+    // スマホで「…」に切れてどこを見ているか分からないので（2026/12/08 ユーザー指示）：地方・チップで絞っているときは2行にする。
+    // 上の小さい行にサイト名（とチップを選んだときの地方）、下の大きい行に一番細かい分類と件数。長いときは分類の後ろを縮め、件数は切らない
+    var h = $('lTitle'), cnt = '（' + unread + '）', sub = S.chip || S.sub.g;
     h.textContent = '';
-    if (S.sub.g) h.appendChild(el('span', 'tn', S.chip || S.sub.g));
-    else {
+    h.classList.toggle('two', !!sub);
+    if (sub) {
+      h.appendChild(el('span', 'tt', s.title + (S.sub.g && S.chip ? '｜' + S.sub.g : '')));
+      var m = el('span', 'tm');
+      var sn = shortSub(sub), tn = el('span', 'tn', sn);
+      if (sn.length > 9) tn.classList.add('long');   // 長い名前は字を小さく
+      m.appendChild(tn);
+      m.appendChild(el('span', 'tc', cnt));
+      h.appendChild(m);
+    } else {
       h.appendChild(el('span', 'tn', s.title));
-      if (S.chip) h.appendChild(el('span', 'tk', '｜' + S.chip));
+      h.appendChild(el('span', 'tc', cnt));
     }
-    h.appendChild(el('span', 'tc', cnt));
     h.title = s.title + (S.sub.g ? '｜' + S.sub.g : '') + (S.chip ? '｜' + S.chip : '') + cnt;
   }
   renderChips(r.chips);

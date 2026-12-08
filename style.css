@@ -14,7 +14,11 @@ header.bar { position: sticky; top: 0; z-index: 5; background: var(--bg); border
 .bar h1 { flex: 1; font-size: 17px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #lTitle { display: flex; min-width: 0; }
 #lTitle .tn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* 件数は切らない */
-#lTitle .tk { flex: 0 0 auto; max-width: calc(100% - 5em); overflow: hidden; text-overflow: ellipsis; }   /* チップはサイト名より残す */
+/* 地方・チップで絞っているときは2行：上にサイト名（小さく）、下に分類と件数 */
+#lTitle.two { flex-direction: column; line-height: 1.25; }
+#lTitle .tt { font-size: 12px; font-weight: normal; color: var(--sub); overflow: hidden; text-overflow: ellipsis; }
+#lTitle .tm { display: flex; min-width: 0; }
+#lTitle .tn.long { font-size: 14px; align-self: center; }
 #lTitle .tc { flex: 0 0 auto; }
 .bar .sub { color: var(--sub); font-size: 13px; font-weight: normal; }
 button, .btn { font: inherit; font-size: 15px; border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 8px;
