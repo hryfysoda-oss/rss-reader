@@ -1237,18 +1237,22 @@ $('bSettings').onclick = function () { go({ v: 'settings' }); };
 $('bSetBack').onclick = back;
 
 // ---------- 開いている間の更新（見ている間は3分ごと・隠れている間も10分ごと・画面に戻ったとき） ----------
-// 差分（changes）で取る：前回からの新しい記事と既読の変化だけ（数KB）。全件（all）は2MB以上で1分以上かかるので、
-// 起動したとき（前回の全件から6時間たっていれば）と、差分で合わなかったサイトが多いときだけ。
+// 差分（changes）で取る：前回からの新しい記事と既読の変化だけ。全件（all）は約1.7MB（圧縮後 約600KB。2026/12/09 実測 3〜5秒）なので、
+// 前回の全件から6時間たったとき（差分の20秒後に裏で）と、差分で合わなかったサイトが多いときだけ。
 var SYNC_MARGIN = 15 * 60 * 1000, FULL_EVERY = 6 * 60 * 60 * 1000;
 var quietPoll = function () { S.polling = false; }; quietPoll.quiet = true;
 function poll() {
   S.lastPoll = Date.now();
   if (S.loadingAll || (S.polling && Date.now() - S.polling < 3 * 60 * 1000)) return;   // 返ってこない呼び出しで止まったままにしない
-  if (!S.syncAt || Date.now() - (S.fullAt || 0) > FULL_EVERY) { loadAll(); return; }
+  if (!S.syncAt) { loadAll(); return; }
+  // 全件の取り直し（6時間ごと）は、久しぶりに開いたときに当たりやすい。全件は差分の約3倍の量（圧縮後 約600KB）で、スマホでは
+  // 待たされるので、先に差分で新しい記事を出し、全件は20秒後に裏で取る（2026/12/09 ユーザー：スマホで開くと遅い）
+  var fullDue = Date.now() - (S.fullAt || 0) > FULL_EVERY;
   S.polling = Date.now();
   call('rss_api_changes', [S.syncAt - SYNC_MARGIN], function (d) {
     S.polling = false;
     if (S.loadingAll) return;   // 待っている間に全件を読み始めた
+    if (fullDue && !S.fullTimer) S.fullTimer = setTimeout(function () { S.fullTimer = null; if (!S.loadingAll) loadAll(); }, 20000);
     var items = d.items || {};
     delete d.items;
     setSites(d);
@@ -1339,7 +1343,7 @@ function start() {
   if (!token()) { askToken(); return; }
   go({ v: 'sites' }, true);
   if (!S.sites.length) $('sBody').appendChild(el('p', 'empty', '読み込み中…'));
-  poll();   // 保存した記事が新しければ差分だけ、古ければ（6時間）全件
+  poll();   // 差分を取る（前の全件から6時間たっていれば、20秒後に裏で全件も）
 }
 
 // 案内のリンク（…/#token=xxx）から開いたら token を覚えて、アドレスから消す
