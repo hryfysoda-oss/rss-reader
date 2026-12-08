@@ -72,6 +72,23 @@ function el(tag, cls, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
+// サイト名を画面用に短くする（2026/12/08 ユーザー指示。データ・キーワードの「サイト:名前」は元の名前のまま）。
+// ①「 - 」「|」「：」で分け、フォルダ名を含む部分は外す（Yahoo フォルダの「国際 - Yahoo!ニュース」→「国際」）。
+// ②フォルダ名が無ければ頭の部分だけ（「沖縄タイムス＋プラス | 沖縄の最新ニュースサイト」→ 前だけ）。③末尾の「速報」「最新記事一覧」などを外す。
+// withFolder：一覧の見出し・記事の上など、フォルダが見えない所では ① で外したフォルダ名を前に付ける（「NHK 国際」）。
+function siteName(s, withFolder) {
+  if (!s) return '';
+  var t = String(s.title || '').replace(/\s+/g, ' ').trim();
+  var norm = function (x) { return String(x).toLowerCase().replace(/[\s!！・.\-_]/g, ''); };
+  var fk = norm(s.folder || ''), parts = t.split(/\s*[|｜]\s*|\s+[-‐–—]\s+|\s*[：:]\s*/).filter(Boolean), out = t, dropped = false;
+  if (parts.length > 1) {
+    var rest = fk ? parts.filter(function (p) { return norm(p).indexOf(fk) < 0; }) : parts;
+    if (rest.length && rest.length < parts.length) { out = rest.join(' '); dropped = true; } else out = parts[0];
+  }
+  var r;
+  while ((r = out.replace(/\s*(速報|最新記事一覧|最新情報|最新ニュース|ヘッドライン|新着記事|新着)$/, '')) !== out && r) out = r;
+  return dropped && withFolder ? s.folder + ' ' + out : out;
+}
 function fmtTime(ms) {
   if (!ms) return '';
   var d = new Date(Number(ms)), n = new Date();
@@ -305,7 +322,8 @@ function renderSites() {
     if (s.folder !== folder) { folder = s.folder; if (folder) ul.appendChild(el('li', 'folder', folder)); }
     var open = S.key === s.key && S.view !== 'sites';
     var li = el('li', 'site' + (cnt(s) ? '' : ' zero') + (open && !S.sub.g ? ' sel' : ''));
-    var name = el('span', 'name', s.title);
+    var name = el('span', 'name', siteName(s));
+    name.title = s.title;
     if (s.err) { name.appendChild(document.createElement('br')); name.appendChild(el('span', 'err', '⚠ ' + s.err)); }
     var ov = overRecent(s);
     if (ov.length) {
@@ -496,7 +514,7 @@ function openList(key, g) {
   var s = site(key), c = S.cache[key];
   S.key = key; S.scroll.list = 0;
   S.sub = { g: g && isPref(s) ? g : null }; S.chip = null; S.chipsAll = false;
-  $('lTitle').textContent = s ? s.title : ''; $('lTitle').classList.remove('two');
+  $('lTitle').textContent = siteName(s, true); $('lTitle').classList.remove('two');
   $('lSearch').value = '';
   setTools(false);
   showBanner(c && c.pending);
@@ -626,7 +644,7 @@ function renderList() {
     h.textContent = '';
     h.classList.toggle('two', !!sub);
     if (sub) {
-      h.appendChild(el('span', 'tt', s.title + (S.sub.g && S.chip ? '｜' + S.sub.g : '')));
+      h.appendChild(el('span', 'tt', siteName(s, true) + (S.sub.g && S.chip ? '｜' + S.sub.g : '')));
       var m = el('span', 'tm');
       var sn = shortSub(sub), tn = el('span', 'tn', sn);
       if (sn.length > 9) tn.classList.add('long');   // 長い名前は字を小さく
@@ -634,7 +652,7 @@ function renderList() {
       m.appendChild(el('span', 'tc', cnt));
       h.appendChild(m);
     } else {
-      h.appendChild(el('span', 'tn', s.title));
+      h.appendChild(el('span', 'tn', siteName(s, true)));
       h.appendChild(el('span', 'tc', cnt));
     }
     h.title = s.title + (S.sub.g ? '｜' + S.sub.g : '') + (S.chip ? '｜' + S.chip : '') + cnt;
@@ -764,7 +782,7 @@ function openDetail(id) {
   if (!it) { go(S.sub.g ? { v: 'list', k: S.key, g: S.sub.g } : { v: 'list', k: S.key }, true); return; }
   S.cur = it;
   var s = site(S.key);
-  $('dSite').textContent = s ? s.title : '';
+  $('dSite').textContent = siteName(s, true);
   $('dTitle').textContent = rssTitle(it.t, s && s.sub) || '（題名なし）';
   $('dTitle').href = it.l; $('dOpen').href = it.l;
   $('dMeta').textContent = fmtTime(it.d);
