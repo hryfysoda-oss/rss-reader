@@ -46,7 +46,8 @@ var API = {
   rss_api_mark: function (ids, read, feed, upto, sub) { return apiPost('mark', { ids: ids, read: read !== false, feed: feed, upto: upto, sub: sub || null }); },
   rss_api_filters: function (groups) { return apiPost('filters', { groups: groups }); },
   rss_api_providers: function (set) { return apiPost('providers', { set: set }); },
-  rss_api_refresh: function () { return apiPost('refresh'); }
+  rss_api_refresh: function () { return apiPost('refresh'); },
+  rss_api_appfetch: function (stale) { return apiPost('appfetch', { stale: stale }); }
 };
 function call(fn, args, ok, ng) {
   if (window.RSS_TRANSPORT) return window.RSS_TRANSPORT(fn, args, ok, ng);   // 試験用
@@ -994,16 +995,24 @@ function openSettings(preset) {
   renderAuto();
   show('settings');
 }
+/** 日本時間の日付 yyyy-MM-dd（サーバーの RSS_USAGE の日付と同じ）。 */
+function ymdJst(ms) { return new Date(ms + 9 * 3600000).toISOString().slice(0, 10); }
 /** 設定の「自動の取得」：止まっていないか・日ごとのトリガーの時間（RSS の分）・取りこぼしの記録（7日分）。 */
 function renderAuto() {
   $('aStop').classList.toggle('hidden', !S.stopped);
-  $('aStop').textContent = S.stopped ? '⚠ 自動の取得が ' + fmtTime(S.fetchedAt) + ' から止まっています（日々の運用一覧.txt の「RSSリーダーの自動の取得が止まったとき」）' : '';
-  var ul = $('aUsage'), u = S.usage || {};
+  var u = S.usage || {}, today = u[ymdJst(Date.now())] || {};
+  $('aStop').textContent = !S.stopped ? '' : today.budget
+    ? '今日はトリガーの時間が予算（45分）に達したので、自動の取得を止めています（0時に戻ります。「更新」と PC のタブからの取得は使えます）'
+    : '⚠ 自動の取得が ' + fmtTime(S.fetchedAt) + ' から止まっています（日々の運用一覧.txt の「RSSリーダーの自動の取得が止まったとき」）';
+  var ul = $('aUsage');
   ul.textContent = '';
   Object.keys(u).sort().reverse().slice(0, 7).forEach(function (day) {
     var x = u[day], min = x.ms / 60000;
     var li = el('li', 'usage', day.slice(5).replace('-', '/') + '　' + min.toFixed(1) + '分' +
-      '（全サイト ' + (x.full || 0) + '回・Yahoo 地域だけ ' + (x.extra || 0) + '回・何もしない ' + (x.idle || 0) + '回）' +
+      '（全サイト ' + (x.full || 0) + '回・Yahoo 地域だけ ' + (x.extra || 0) + '回・何もしない ' + (x.idle || 0) + '回' +
+      (x.app ? '・PC のタブから ' + x.app + '回' : '') + (x.lost ? '・途中で落ちた ' + x.lost + '回' : '') +
+      (x.budget ? '・予算で止めた ' + x.budget + '回' : '') + '）' +
+      (x.slow && x.slow.length ? '　遅い回：' + x.slow.slice(0, 3).map(function (s) { return s[0] + ' ' + s[2] + '秒'; }).join('・') : '') +
       (min > 45 ? '　⚠ RSS だけで上限の半分を超えています' : ''));
     ul.appendChild(li);
   });
@@ -1282,8 +1291,22 @@ function mergeDelta(key, delta, open) {
 // （Web アプリとしての呼び出しなので Apps Script のトリガーの1日90分には入らない。PC がスリープ中は動かない）
 setInterval(function () {
   var hidden = document.visibilityState !== 'visible';
+  if (appFetch()) return;
   if (!hidden || Date.now() - S.lastPoll >= 10 * 60 * 1000 - 5000) poll();
 }, 3 * 60 * 1000);
+// PC のタブはサイトからの取得も受け持つ（2026/12/09〜）：10分ごとに「最後の全サイトの取得から10分たっていれば取って」と頼む。
+// Web アプリとしての呼び出しなのでトリガーの1日90分に入らず、PC を開いている間はトリガーの回が何もしなくなる。
+// スマホは裏に回ると止まるので頼まない（取得はトリガーに任せる）
+var IS_PC = !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent), APP_FETCH_EVERY = 10 * 60 * 1000;
+S.lastAppFetch = 0;   // 開いて最初の回（3分後）に1回頼む（取ったばかりならサーバーが断る）
+function appFetch() {
+  if (!IS_PC || !token() || Date.now() - S.lastAppFetch < APP_FETCH_EVERY - 5000) return false;
+  S.lastAppFetch = Date.now();
+  // 取れても取れなくても、続けていつもの差分を読む（取った記事もここで入る）
+  var after = function () { poll(); }; after.quiet = true;
+  call('rss_api_appfetch', [10], after, after);
+  return true;
+}
 document.addEventListener('visibilitychange', function () {
   if (document.visibilityState === 'visible' && Date.now() - S.lastPoll > 60 * 1000) poll();
 });
