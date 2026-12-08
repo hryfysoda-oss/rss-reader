@@ -156,6 +156,8 @@ body.wide .site.subsite { padding: 5px 12px 5px 36px; font-size: 14px; }
 .chip.sub.more { color: var(--accent); }
 .settings .prov { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .settings .prov .pn { flex: 1 1 180px; font-size: 15px; }
+.settings .prov input[type=checkbox] { width: 20px; height: 20px; margin: 0; }
+.settings .provBulk { padding: 6px 0 8px; border-bottom: 1px solid var(--line); }
 .settings .prov .pc { font-size: 12px; color: var(--sub); }
 .settings .prov .pt { flex: 1 1 100%; font-size: 12px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings .prov select { font: inherit; font-size: 15px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--fg); }

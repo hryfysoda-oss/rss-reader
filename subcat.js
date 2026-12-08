@@ -34,7 +34,8 @@ var RSS_CITIES = { '札幌': '北海道', '函館': '北海道', '旭川': '北�
   '浅草': '東京', '新宿': '東京', '池袋': '東京', '吉祥寺': '東京', '八王子': '東京', '鎌倉': '神奈川', '藤沢': '神奈川',
   '川越': '埼玉', '大宮': '埼玉', '浦安': '千葉', '木更津': '千葉', '船橋': '千葉', '松戸': '千葉', '熱海': '静岡',
   '沼津': '静岡', '志摩': '三重', '難波': '大阪', '心斎橋': '大阪', 
-  '尾道': '広島', '宗像': '福岡', '佐世保': '長崎', '別府': '大分', '延岡': '宮崎', '名護': '沖縄', '宮古島': '沖縄' };
+  '尾道': '広島', '宗像': '福岡', '佐世保': '長崎', '別府': '大分', '延岡': '宮崎', '名護': '沖縄', '宮古島': '沖縄',
+  '道産': '北海道' };   // 道産＝北海道産（道産牛乳）
 
 function rssSubNorm(s) { return String(s || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(); }
 
@@ -62,7 +63,7 @@ function rssRegionOf(pref) {
  *  places.js の市区町村（下）。
  *  「東京都」の「京都」は京都にしない。当たらなければ ''。 */
 function rssPrefIn(text, name) { return rssPrefFind(text, name).p; }
-/** rssPrefIn と同じで、見つけた位置も返す（{p 県か '', at 位置}）。 */
+/** rssPrefIn と同じで、見つけた位置も返す（{p 県か '', at 位置, head 頭〔かっこを除く〕なら true}）。 */
 function rssPrefFind(text, name) {
   var t = String(text || '').normalize('NFKC'), best = '', at = Infinity;
   RSS_PREFS.forEach(function (p) {
@@ -81,7 +82,7 @@ function rssPrefFind(text, name) {
   });
   // 市区町村（places.js）：「宇部市」「日の出町」のように市町村区まで書いてあればどこでも、「土浦で」「飯田・川路で」のように
   // 名前だけなら題名の頭だけ（人の名前と間違えないよう）。同じ名前が2つ以上の県にあるもの（府中・森町など）は使わない
-  var idx = rssPlaceIndex(), u = rssPlaceNorm(t), k, w;
+  var idx = rssPlaceIndex(), u = rssPlaceNorm(t), k, w, h = /^[「『【〈《"'“‘]*/.exec(u)[0].length;
   for (var i = 0; i < u.length && i < at; i++) {
     if ('市町村区'.indexOf(u.charAt(i)) < 0) continue;
     for (k = 7; k >= 3; k--) {
@@ -90,11 +91,12 @@ function rssPrefFind(text, name) {
       if (idx.full[w] && i + 1 - k < at) { best = idx.full[w]; at = i + 1 - k; break; }
     }
   }
-  if (at > 0) for (k = 6; k >= 2; k--) {
-    w = u.slice(0, k);
-    if (idx.stem[w] && /^[でにのへ・、 「(（]/.test(u.charAt(k))) { best = idx.stem[w]; at = 0; break; }
+  // 頭のかっこ（「渋谷 スナック横丁」開業へ）は飛ばす。名前のあとは助詞・区切り・「駅」・カタカナ（渋谷ブリッジで・中野駅）
+  if (at > h) for (k = 6; k >= 2; k--) {
+    w = u.slice(h, h + k);
+    if (idx.stem[w] && /^[でにのへ・、 「」』】(（駅ァ-ヺー]/.test(u.charAt(h + k))) { best = idx.stem[w]; at = h; break; }
   }
-  return { p: best, at: best ? at : -1 };
+  return { p: best, at: best ? at : -1, head: !!best && at <= h };
 }
 
 /** 提供元の名前の頭にある市町村名（「苫小牧民報」「江東経済新聞」）→ 県か ''。名前に県名が無いときに使う。
@@ -124,13 +126,16 @@ function rssAddrPref(summary) {
   return '';
 }
 
-/** 記事そのものから当てた県（{p 県か '', w a 要約の住所・t 題名}）。題名の頭の地名（「横浜グリーン…」「江東・…」）→ 要約の住所
- *  （「（江東区越中島）」。会社の本社のこともあるので頭の地名より後）→ 題名の途中の地名、の順。提供元の名前は使わない。 */
+/** 記事そのものから当てた県（{p 県か '', w a 要約の住所・t 題名・s 要約の文}）。題名の頭の地名（「横浜グリーン…」「江東・…」）
+ *  → 要約の住所（「（江東区越中島）」。会社の本社のこともあるので頭の地名より後）→ 題名の途中の地名 → 要約の文の地名
+ *  （「佐賀県産イチゴ」「同県白石町の」「渋谷の若者」。2026/12/08 ユーザー指示）、の順。提供元の名前は使わない。 */
 function rssArticleFind(title, summary) {
   var f = rssPrefFind(String(title || '').replace(/\([^()]*\)\s*$/, '')), a;
-  if (f.p && f.at === 0) return { p: f.p, w: 't' };
+  if (f.head) return { p: f.p, w: 't' };
   if ((a = rssAddrPref(summary))) return { p: a, w: 'a' };
-  return { p: f.p, w: f.p ? 't' : '' };
+  if (f.p) return { p: f.p, w: 't' };
+  if ((a = rssPrefIn(summary))) return { p: a, w: 's' };
+  return { p: '', w: '' };
 }
 /** 記事そのものから当てた県か ''（自動の登録の裏付けに使う）。 */
 function rssArticlePref(title, summary) { return rssArticleFind(title, summary).p; }

@@ -956,27 +956,40 @@ function renderProviders() {
   var keys = Object.keys(unreg).sort(function (a, b) { return unreg[b].n - unreg[a].n; });
   $('pInfo').textContent = '登録済み ' + Object.keys(S.providers).length + ' 件／' +
     (keys.length ? '未登録 ' + keys.length + ' 件（手元にある記事から）' : '未登録の提供元はありません');
-  var ul = $('pList');
+  var ul = $('pList'), rows = [];
   ul.textContent = '';
+  // まとめて登録（2026/12/08 ユーザー指示：1件ずつだと1回の応答が遅い）。チェックした行を1回で送る。
+  // 県を当てられた行は最初からチェック。県を選ぶとチェックが付く
+  var bulk = el('button', 'primary', '');
+  var count = function () {
+    var n = rows.filter(function (r) { return r.ck.checked && r.sel.value; }).length;
+    bulk.textContent = 'チェックした ' + n + ' 件をまとめて登録';
+    bulk.disabled = !n;
+  };
+  bulk.onclick = function () {
+    var set = rows.filter(function (r) { return r.ck.checked && r.sel.value; }).map(function (r) { return { p: r.p, v: r.sel.value }; });
+    if (!set.length) { toast('県を選んでチェックしてください'); return; }
+    saveProviders(set, set.length + ' 件を登録しました');
+  };
+  if (keys.length) { var top = el('li', 'provBulk'); top.appendChild(bulk); ul.appendChild(top); }
   keys.forEach(function (p) {
     var u = unreg[p], li = el('li', 'prov');
     u.guess = Object.keys(u.votes).sort(function (a, b) { return u.votes[b] - u.votes[a]; })[0] || '';   // 一番多く当たった県
+    var ck = el('input'); ck.type = 'checkbox'; ck.checked = !!u.guess; ck.onchange = count;
+    li.appendChild(ck);
     li.appendChild(el('span', 'pn', p));
     li.appendChild(el('span', 'pc', u.n + '件'));
     var sel = el('select');
     [['', '県を選ぶ']].concat(RSS_PREFS.map(function (x) { return [x, x]; }), [[RSS_SUB_NATIONAL, '全国（題名の地名で分ける）'], [RSS_SUB_ABROAD, '海外']])
       .forEach(function (o) { var op = el('option', '', o[1]); op.value = o[0]; sel.appendChild(op); });
     sel.value = u.guess;
+    sel.onchange = function () { ck.checked = !!sel.value; count(); };
     li.appendChild(sel);
-    var b = el('button', 'primary', '登録');
-    b.onclick = function () {
-      if (!sel.value) { toast('県を選んでください'); sel.focus(); return; }
-      saveProviders([{ p: p, v: sel.value }], '「' + p + '」を ' + sel.value + ' にしました');
-    };
-    li.appendChild(b);
     li.appendChild(el('span', 'pt', '例：' + u.t));
     ul.appendChild(li);
+    rows.push({ p: p, ck: ck, sel: sel });
   });
+  count();
 }
 function saveProviders(set, msg) {
   var btns = document.querySelectorAll('#pList button');
