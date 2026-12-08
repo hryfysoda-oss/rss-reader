@@ -608,7 +608,18 @@ function renderList() {
   var unread = unreadCount(), anyUnread = S.items.some(function (it) { return !it.r && inView(it, f); });
   if (s) {
     syncCounts(s);
-    $('lTitle').textContent = s.title + (S.sub.g ? '｜' + S.sub.g : '') + (S.chip ? '｜' + S.chip : '') + '（' + unread + '）';
+    // スマホで「…」に切れてどこを見ているか分からないので（2026/12/08 ユーザー指示）：地方の行から開いたときは、サイト名を
+    // 出さずに一番細かい分類（県のチップ、無ければ地方）だけ。ほかのサイトでチップを選んだときは「サイト名｜チップ」で
+    // サイト名のほうを縮める。件数は切らない
+    var h = $('lTitle'), cnt = '（' + unread + '）';
+    h.textContent = '';
+    if (S.sub.g) h.appendChild(el('span', 'tn', S.chip || S.sub.g));
+    else {
+      h.appendChild(el('span', 'tn', s.title));
+      if (S.chip) h.appendChild(el('span', 'tk', '｜' + S.chip));
+    }
+    h.appendChild(el('span', 'tc', cnt));
+    h.title = s.title + (S.sub.g ? '｜' + S.sub.g : '') + (S.chip ? '｜' + S.chip : '') + cnt;
   }
   renderChips(r.chips);
   var seg = $('lMode').children;

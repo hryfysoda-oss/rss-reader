@@ -12,6 +12,10 @@ body { font: 16px/1.6 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "No
 header.bar { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
 .bar .row { display: flex; align-items: center; gap: 6px; padding: 8px 10px; min-height: 52px; }
 .bar h1 { flex: 1; font-size: 17px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lTitle { display: flex; min-width: 0; }
+#lTitle .tn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* 件数は切らない */
+#lTitle .tk { flex: 0 0 auto; max-width: calc(100% - 5em); overflow: hidden; text-overflow: ellipsis; }   /* チップはサイト名より残す */
+#lTitle .tc { flex: 0 0 auto; }
 .bar .sub { color: var(--sub); font-size: 13px; font-weight: normal; }
 button, .btn { font: inherit; font-size: 15px; border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 8px;
   padding: 7px 12px; cursor: pointer; text-decoration: none; display: inline-block; white-space: nowrap; }
