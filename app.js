@@ -403,6 +403,11 @@ function saveCache() {
     try { localStorage.removeItem(STORE_KEY); } catch (e) {}
   }, 500);
 }
+/** 同じ id の記事を1つにする（前の不具合で保存に重なって残った分を、起動したときに消す）。 */
+function uniqById(list) {
+  var seen = {};
+  return (list || []).filter(function (it) { if (seen[it.id]) return false; seen[it.id] = true; return true; });
+}
 function restoreCache() {
   try {
     var d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
@@ -411,7 +416,7 @@ function restoreCache() {
     S.syncAt = d.syncAt || 0; S.fullAt = d.fullAt || 0;   // 要約を削った保存（slim）には無い → 起動時に全件
     S.sites.forEach(function (s) {
       var c = d.cache[s.key];
-      if (c && c.items) S.cache[s.key] = { items: c.items, loadedAt: c.loadedAt || 0, pending: null };
+      if (c && c.items) S.cache[s.key] = { items: uniqById(c.items), loadedAt: c.loadedAt || 0, pending: null };
     });
   } catch (e) {}
 }
@@ -1274,19 +1279,24 @@ function mergeDelta(key, delta, open) {
   var c = S.cache[key];
   if (!c) return;   // まだ読んでいないサイトは、開いたときに取る
   localReads(key, delta);
-  var base = c.pending || c.items, byId = {}, inItems = {}, add = [];
-  base.forEach(function (it) { byId[it.id] = it; });
+  // 持っているかは、並びの記事（items）とお知らせ（pending）の両方で見る。前は pending だけで見ていたので、items にだけ入った記事が
+  // 差分のたび（since は15分さかのぼるので同じ記事が何度も来る）に足され、同じ記事が8行並んだ（2026/12/09 ユーザー指摘）
+  var inItems = {}, inPending = {}, add = [];
   c.items.forEach(function (it) { inItems[it.id] = it; });
+  (c.pending || []).forEach(function (it) { inPending[it.id] = it; });
   delta.forEach(function (f) {
     if (inItems[f.id]) inItems[f.id].r = f.r;
-    if (byId[f.id]) byId[f.id].r = f.r;
-    else add.push(f);
+    if (inPending[f.id]) inPending[f.id].r = f.r;
+    if (!inItems[f.id] && !inPending[f.id]) { add.push(f); inItems[f.id] = f; }   // delta の中の重なりも1つに
   });
   if (add.length) {
     var sortNew = function (list) { return list.sort(function (a, b) { return ((b.a || 0) - (a.a || 0)) || ((b.d || 0) - (a.d || 0)); }); };
     var unreadAdded = add.some(function (f) { return !f.r; });
-    if (open && unreadAdded) c.pending = sortNew(add.concat(base));
-    else c.items = sortNew(add.concat(c.items));
+    if (open && unreadAdded) c.pending = sortNew(add.concat(c.pending || c.items));
+    else {
+      c.items = sortNew(add.concat(c.items));
+      if (c.pending) c.pending = sortNew(add.concat(c.pending));
+    }
   }
   c.loadedAt = Math.max(c.loadedAt, newest(site(key)));
   saveCache();
