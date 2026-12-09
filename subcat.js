@@ -81,14 +81,18 @@ function rssPrefFind(text, name) {
     if (i >= 0 && i < at) { best = RSS_CITIES[c]; at = i; }
   });
   // 市区町村（places.js）：「宇部市」「日の出町」のように市町村区まで書いてあればどこでも、「土浦で」「飯田・川路で」のように
-  // 名前だけなら題名の頭だけ（人の名前と間違えないよう）。同じ名前が2つ以上の県にあるもの（府中・森町など）は使わない
+  // 名前だけなら題名の頭だけ（人の名前と間違えないよう）。同じ名前が2つ以上の県にあるもの（府中・森町など）は使わない。
+  // 2文字の名前（柏市・呉市・津市など。idx.full2）は、前が頭か区切りのときだけ（「【柏市】」「、呉市で」。rssPlaceEdge。
+  // 「東村山市」の東村・「観光市場」の光市にしない。2026/12/09 ユーザー指摘：【柏市】【呉市】がその他になっていた）
   var idx = rssPlaceIndex(), u = rssPlaceNorm(t), k, w, h = /^[「『【〈《"'“‘]*/.exec(u)[0].length;
-  for (var i = 0; i < u.length && i < at; i++) {
+  // 名前の頭が見つけた位置より前なら差し替える（終わりは後ろでもよい：「大津市」の中の「津市」〔RSS_CITIES〕より「大津市」）
+  for (var i = 0; i < u.length && i < at + 7; i++) {
     if ('市町村区'.indexOf(u.charAt(i)) < 0) continue;
-    for (k = 7; k >= 3; k--) {
+    for (k = 7; k >= 2; k--) {
       if (i + 1 - k < 0) continue;
       w = u.slice(i + 1 - k, i + 1);
-      if (idx.full[w] && i + 1 - k < at) { best = idx.full[w]; at = i + 1 - k; break; }
+      var hit = k >= 3 ? idx.full[w] : idx.full2[w] && rssPlaceEdge(u, i - 1, i + 1) ? idx.full2[w] : '';
+      if (hit && i + 1 - k < at) { best = hit; at = i + 1 - k; break; }
     }
   }
   // 頭のかっこ（「渋谷 スナック横丁」開業へ）は飛ばす。名前のあとは助詞・区切り・「駅」・カタカナ（渋谷ブリッジで・中野駅）
@@ -97,6 +101,13 @@ function rssPrefFind(text, name) {
     if (idx.stem[w] && /^[でにのへ・、 「」』】(（駅ァ-ヺー]/.test(u.charAt(h + k))) { best = idx.stem[w]; at = h; break; }
   }
   return { p: best, at: best ? at : -1, head: !!best && at <= h };
+}
+
+/** u の a 文字目が2文字の地名の頭で、b 文字目がその後ろのとき、前が文の頭か区切りで、後ろが漢字でないか
+ *  （漢字なら「柏市内」「呉市長」「津市民」「燕市役所」のような続き方だけ）。 */
+function rssPlaceEdge(u, a, b) {
+  return (a <= 0 || /[\s「『【〈《(（・、。,=\]】」』）)]/.test(u.charAt(a - 1))) &&
+    (!/[\u3400-\u9fff々〆]/.test(u.charAt(b)) || /[内長民役議立在営職教消警]/.test(u.charAt(b)));
 }
 
 /** 提供元の名前の頭にある市町村名（「苫小牧民報」「江東経済新聞」）→ 県か ''。名前に県名が無いときに使う。
@@ -118,9 +129,9 @@ function rssAddrPref(summary) {
   while ((m = re.exec(s))) {
     var a = m[1], pm = /^(北海道|東京都|京都府|大阪府|.{2,3}県)/.exec(a), p = pm ? rssPrefName(pm[1]) : '';
     if (p) return p;
-    for (var k = Math.min(7, a.length); k >= 3; k--) {
+    for (var k = Math.min(7, a.length); k >= 2; k--) {
       var w = a.slice(0, k);
-      if (/[市区町村]$/.test(w) && idx.full[w]) return idx.full[w];
+      if (/[市区町村]$/.test(w) && (k >= 3 ? idx.full[w] : idx.full2[w])) return k >= 3 ? idx.full[w] : idx.full2[w];
     }
   }
   return '';
@@ -142,22 +153,25 @@ function rssArticlePref(title, summary) { return rssArticleFind(title, summary).
 
 /** 市区町村の名前をそろえる（駒ヶ根／駒ケ根）。 */
 function rssPlaceNorm(s) { return String(s || '').normalize('NFKC').replace(/ヶ/g, 'ケ').replace(/ヵ/g, 'カ'); }
-/** places.js の一覧 → {full: {宇部市: 山口}, stem: {宇部: 山口}}（2つ以上の県にある名前は ''）。初めて使うときに1回作る。 */
+/** places.js の一覧 → {full: {宇部市: 山口}, full2: {柏市: 千葉}（2文字の名前）, stem: {宇部: 山口}}（2つ以上の県にある名前は ''）。
+ *  初めて使うときに1回作る。 */
 var rssPlaceIdx = null;
 function rssPlaceIndex() {
   if (rssPlaceIdx) return rssPlaceIdx;
-  var full = {}, stem = {}, src = typeof RSS_PLACES_SRC === 'object' ? RSS_PLACES_SRC : {};
+  var full = {}, full2 = {}, stem = {}, src = typeof RSS_PLACES_SRC === 'object' ? RSS_PLACES_SRC : {};
   var put = function (m, key, p) { m[key] = Object.prototype.hasOwnProperty.call(m, key) && m[key] !== p ? '' : p; };
   Object.keys(src).forEach(function (p) {
     src[p].split('、').forEach(function (n) {
       n = rssPlaceNorm(n);
       if (n === '中央区') return;   // 政令市の中央区（大阪・札幌など）と区別できない
       if (n.length >= 3) put(full, n, p);
+      // 2文字：港区・北区は政令市の区（名古屋・大阪など。places.js に無い）と、栄町は那覇の栄町と区別できない
+      else if (n.length === 2 && ['港区', '北区', '栄町'].indexOf(n) < 0) put(full2, n, p);
       var s = n.replace(/[市町村区]$/, '');
       if (s !== n && s.length >= 2) put(stem, s, p);
     });
   });
-  rssPlaceIdx = { full: full, stem: stem };
+  rssPlaceIdx = { full: full, full2: full2, stem: stem };
   return rssPlaceIdx;
 }
 
