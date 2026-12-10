@@ -148,7 +148,15 @@ function syncCounts(s) {
   if (!s) return;
   var subs = s.subs && isPref(s) ? {} : null;
   s.unreadAll = 0; s.unread = 0;
-  S.items.forEach(function (it) {
+  // お知らせ（pending）で待っている新しい記事も数える（前は今の並びだけで数え、PC の左のサイト一覧の数が、新しい記事を入れる前の
+  // 数に戻っていた。2026/12/10 ユーザー指摘）
+  var list = S.items, c = S.cache[s.key];
+  if (c && c.pending && s.key === S.key) {
+    var ids = {};
+    S.items.forEach(function (it) { ids[it.id] = true; });
+    list = S.items.concat(c.pending.filter(function (it) { return !ids[it.id]; }));
+  }
+  list.forEach(function (it) {
     if (it.r) return;
     var m = mutedBy(it.t, s);
     s.unreadAll++; if (!m) s.unread++;
@@ -630,6 +638,7 @@ function applyPending() {
   useItems(c);
   renderList();
   setPaneY('list', 0);
+  if (wide()) keepY('sites', renderSites);   // PC：左のサイト一覧の数も合わせる
 }
 /** 表示の切り替え（未読・既読・すべて）と検索に合う記事。非表示のものは数えて返す。 */
 function listItems() {
