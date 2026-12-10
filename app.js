@@ -499,20 +499,37 @@ function localReads(key, list) {
 
 /** 取り直した記事を手元に入れる。既読・未読はサーバーに合わせる（まだ送っていない既読だけは手元のまま）。
     開いている一覧（open=true）は並びを変えず、新しい記事があればお知らせ（pending）にする。 */
+/** 新しい未読の記事のうち、今開いている一覧の表示（地方・チップ・フィルター）に出るものがあるか。お知らせ（「新しい記事があります」）は
+ *  これがあるときだけ出す（前はどれか1つでも未読ならお知らせにしたので、ほかの地方の記事でも出て、押しても数が変わらなかった。
+ *  2026/12/10 ユーザー指摘）。 */
+function shownNew(key, list) {
+  var f = site(key);
+  return (list || []).some(function (it) { return !it.r && inView(it, f) && (!S.filterOn || !mutedBy(it.t, f)); });
+}
+/** 並び（取り込んだ時刻の新しい順）に記事を足す。配列はそのまま（開いている一覧の S.items も同じ配列なので、地方・チップを
+ *  切り替えるとすぐ出る）。 */
+function addInPlace(items, add) {
+  Array.prototype.push.apply(items, add);
+  items.sort(function (a, b) { return ((b.a || 0) - (a.a || 0)) || ((b.d || 0) - (a.d || 0)); });
+}
 function mergeFresh(key, fresh, at, open) {
   var c = S.cache[key];
   localReads(key, fresh);
   if (!c) { cacheSet(key, fresh); return; }
-  var byId = {}, added = 0;
+  var byId = {}, newOnes = [];
   c.items.forEach(function (it) { byId[it.id] = it; });
   fresh.forEach(function (f) {
     var o = byId[f.id];
     if (o) { o.r = f.r; if (f.s === undefined) f.s = o.s; }   // 全件では既読の要約を送ってこないので、持っている要約を残す
-    else if (!f.r) added++;
+    else if (!f.r) newOnes.push(f);
   });
   if (!open) { c.items = fresh; c.pending = null; c.loadedAt = at; }
-  else if (added) c.pending = fresh;
-  else c.loadedAt = Math.max(c.loadedAt, at);
+  else if (shownNew(key, newOnes)) c.pending = fresh;
+  else {
+    // 今の表示に出ない新しい記事（ほかの地方・チップ・フィルターで隠す記事）は、お知らせにせず並びにそっと入れる
+    if (newOnes.length) addInPlace(c.items, newOnes);
+    c.loadedAt = Math.max(c.loadedAt, at);
+  }
   saveCache();
 }
 function listOpen(key) { return S.key === key && S.view !== 'sites'; }
@@ -1291,8 +1308,10 @@ function mergeDelta(key, delta, open) {
   });
   if (add.length) {
     var sortNew = function (list) { return list.sort(function (a, b) { return ((b.a || 0) - (a.a || 0)) || ((b.d || 0) - (a.d || 0)); }); };
-    var unreadAdded = add.some(function (f) { return !f.r; });
-    if (open && unreadAdded) c.pending = sortNew(add.concat(c.pending || c.items));
+    var unreadAdded = add.filter(function (f) { return !f.r; });
+    if (open && shownNew(key, unreadAdded)) c.pending = sortNew(add.concat(c.pending || c.items));
+    // 今の表示に出ない新しい記事・既読で来た記事は、お知らせにせず並びにそっと入れる（開いている一覧と同じ配列のまま）
+    else if (open && !c.pending) addInPlace(c.items, add);
     else {
       c.items = sortNew(add.concat(c.items));
       if (c.pending) c.pending = sortNew(add.concat(c.pending));
