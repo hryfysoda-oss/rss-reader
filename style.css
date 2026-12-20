@@ -36,6 +36,15 @@ ul.list { list-style: none; margin: 0; padding: 0; }
 .count { min-width: 28px; text-align: center; font-size: 13px; background: var(--unread); color: #fff; border-radius: 12px; padding: 1px 8px; }
 .site.zero .count { background: none; color: var(--sub); }
 .site .err { color: var(--err); font-size: 12px; }
+/* 読み込みの印（2026-12-20a）：取っている間は画面の上に動く帯・見出しの「更新中…」・空の一覧と本文の欄に回る印 */
+body.busy::before { content: ""; position: fixed; top: 0; left: 0; height: 3px; width: 35%; background: var(--accent); z-index: 50;
+  animation: rssbar 1.1s ease-in-out infinite; }
+@keyframes rssbar { 0% { transform: translateX(-100%); } 100% { transform: translateX(290%); } }
+.bar .sub.updating { color: var(--accent); }
+.spin::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px;
+  border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: rssspin .8s linear infinite; }
+@keyframes rssspin { to { transform: rotate(360deg); } }
+.empty.spin { color: var(--fg); }
 .stopwarn { margin: 0; padding: 10px 14px; background: var(--banner); color: var(--err); font-size: 13px; }
 .bar .sub.stopped { color: var(--err); font-weight: bold; }
 .item { padding: 11px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }

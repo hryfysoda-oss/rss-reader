@@ -49,14 +49,31 @@ var API = {
   rss_api_refresh: function () { return apiPost('refresh'); },
   rss_api_appfetch: function (stale) { return apiPost('appfetch', { stale: stale }); }
 };
+// 読み込みの印（2026-12-20a ユーザー：ローディングを分かりやすく）：記事・サイト一覧を取る呼び出しの間は、画面の上に動く帯を出し、
+// サイト一覧の見出しの「12:34 取得」を「更新中…」にする（手元の記事を出したまま、裏で最新を取っていると分かるように）。
+// PC のタブの取得（appfetch）・既読の送信・本文は出さない（本文は本文の欄に出す）
+var BUSY_FNS = { rss_api_sites: 1, rss_api_all: 1, rss_api_changes: 1, rss_api_items: 1, rss_api_refresh: 1 };
+var busyN = 0;
+function busy(d) {
+  busyN = Math.max(0, busyN + d);
+  document.body.classList.toggle('busy', busyN > 0);
+  showFetched();
+}
 function call(fn, args, ok, ng) {
   if (window.RSS_TRANSPORT) return window.RSS_TRANSPORT(fn, args, ok, ng);   // 試験用
+  var tracked = !!BUSY_FNS[fn], ended = false;
+  var end = function () { if (tracked && !ended) { ended = true; busy(-1); } };
+  if (tracked) busy(1);
+  var ok0 = ok, ng0 = ng;
+  ok = function (r) { end(); (ok0 || function () {})(r); };
+  ng = function (msg) { end(); if (ng0) ng0(msg); };
+  if (ng0 && ng0.quiet) ng.quiet = true;
   var fail = function (msg) { if (!(ng && ng.quiet)) toast('エラー：' + msg); if (ng) ng(msg); };
   API[fn].apply(null, args || [])
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (d) {
       if (d && d.ok) { (ok || function () {})(d.result); return; }
-      if (d && d.error === 'token') { askToken('token が違います。入れ直してください。'); if (ng) ng('token'); return; }
+      if (d && d.error === 'token') { askToken('token が違います。入れ直してください。'); ng('token'); return; }
       fail(d && d.error || '応答が読めません');
     })
     .catch(function (e) { fail(navigator.onLine === false ? 'オフラインです' : (e && e.message || e)); });
@@ -374,8 +391,18 @@ function renderSites() {
   }
   box.appendChild(ul);
   $('sTotal').textContent = total ? '未読 ' + total : '未読なし';
-  $('sFetched').textContent = S.fetchedAt ? fmtTime(S.fetchedAt) + ' 取得' : '';
-  $('sFetched').classList.toggle('stopped', !!S.stopped);
+  showFetched();
+}
+function showFetched() {
+  var f = $('sFetched');
+  if (!f) return;
+  f.textContent = busyN > 0 ? '更新中…' : S.fetchedAt ? fmtTime(S.fetchedAt) + ' 取得' : '';
+  f.classList.toggle('stopped', !!S.stopped && !busyN);
+  f.classList.toggle('updating', busyN > 0);
+}
+function note(text, spin) {   // 本文の欄の知らせ（取得中は回る印）
+  $('dNote').textContent = text;
+  $('dNote').classList.toggle('spin', !!spin);
 }
 $('bRefresh').onclick = function () {
   var b = this; b.disabled = true; b.textContent = '取得中…';
@@ -598,7 +625,7 @@ function openList(key, g) {
   }
   S.items = [];
   $('lBody').textContent = '';
-  $('lBody').appendChild(el('li', 'empty', '読み込み中…'));
+  $('lBody').appendChild(el('li', 'empty spin', '読み込んでいます（数秒かかります）'));
   show('list');
   call('rss_api_items', [key], function (items) {
     if (!S.cache[key]) cacheSet(key, items);
@@ -859,7 +886,7 @@ function openDetail(id) {
   $('dMeta').textContent = fmtTime(it.d);
   var body = $('dBody'); body.textContent = '';
   String(it.s || '').split('\n').forEach(function (p) { if (p.trim()) body.appendChild(el('p', '', p)); });
-  $('dNote').textContent = '';
+  note('');
   if (!it.r) { it.r = Date.now(); markRead([it.id]); }
   show('detail');
   // 3列：中の一覧の既読・未読の数を描き直し、読んでいる記事に印を付けて見える位置へ（左の数は route が描き直す）
@@ -883,19 +910,19 @@ function fetchPage(url, first, done) {
 }
 function loadBody(it, s) {
   S.more = null; renderMore();
-  if (!it.l || (s && s.noFetch)) { $('dNote').textContent = s && s.noFetch ? 'このサイトは本文を取りに行きません（RSS の要約）' : ''; return; }
+  if (!it.l || (s && s.noFetch)) { note(s && s.noFetch ? 'このサイトは本文を取りに行きません（RSS の要約）' : ''); return; }
   var cached = S.pages[it.l] !== undefined;
-  if (!cached) $('dNote').textContent = '本文を取得中…';
+  if (!cached) note('本文を取得しています（数秒かかります。下は RSS の要約）', true);
   fetchPage(it.l, it.l, function (pg, err) {
     if (S.cur !== it) return;
-    if (err && !pg && !cached) { $('dNote').textContent = '本文を取れませんでした（RSS の要約）'; return; }
+    if (err && !pg && !cached) { note('本文を取れませんでした（RSS の要約）'); return; }
     // 要約より短く取れたときは要約のまま（取り出しの失敗とみなす）
     putBody(it, pg && pg.chars > String(it.s || '').replace(/\s+/g, '').length ? pg : null, err);
   });
 }
 function putBody(it, pg, err) {
-  if (pg) { $('dBody').innerHTML = pg.html; $('dNote').textContent = ''; if (pg.next) startMore(it, pg); }
-  else $('dNote').textContent = '本文を取り出せませんでした（RSS の要約）' + (err ? '：' + err : '');
+  if (pg) { $('dBody').innerHTML = pg.html; note(''); if (pg.next) startMore(it, pg); }
+  else note('本文を取り出せませんでした（RSS の要約）' + (err ? '：' + err : ''));
 }
 
 // ---------- 複数ページの記事 ----------
@@ -1382,7 +1409,7 @@ $('tSave').onclick = function () {
 function start() {
   if (!token()) { askToken(); return; }
   go({ v: 'sites' }, true);
-  if (!S.sites.length) $('sBody').appendChild(el('p', 'empty', '読み込み中…'));
+  if (!S.sites.length) $('sBody').appendChild(el('p', 'empty spin', '読み込んでいます（数秒かかります）'));
   poll();   // 差分を取る（前の全件から6時間たっていれば、20秒後に裏で全件も）
 }
 
